@@ -76,7 +76,7 @@ export async function onRequestPost({ request, env }) {
     for (const t of ts) cuentas.push(...(await gunzipJson(t.datos)));
   }
   const r = await cerrarCarga(db, carga, tabla,
-    { nuevas: q.nuevas, cambiadas: q.cambiadas, existentes: q.existentes, completa: !!q.completa, cuentas, confirmar: !!q.confirmar },
+    { nuevas: q.nuevas, cambiadas: q.cambiadas, existentes: q.existentes, completa: !!q.completa, eliminar_faltantes: !!q.completa, cuentas, confirmar: !!q.confirmar },
     {
       extraFinal: (bajas, total) => {
         const s = [

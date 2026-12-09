@@ -1067,3 +1067,27 @@ input, select, textarea, .multi-cat summary, .multi-cat .multi-lista { font-fami
 
 /* Fuente monoespaciada para Serial ONU */
 .col-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; letter-spacing: .02em; }
+
+/* Botones del modal de eliminación de clientes faltantes */
+.btn-modal-no {
+  background: var(--purple, #6B1B7A);
+  color: #ffffff;
+  border: none;
+  border-radius: 4px;
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-modal-no:hover { background: var(--purple-dark, #4A1259); }
+.btn-modal-si {
+  background: #e5e7eb;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-modal-si:hover { background: #d1d5db; }

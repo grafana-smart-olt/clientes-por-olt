@@ -46,13 +46,13 @@ export async function aplicarLote(db, carga, tabla, filas, opts = {}) {
 // Cierra la carga: aplica las bajas (si la carga está completa y trae las cuentas) y deja la carga como la vigente de su sucursal.
 // Devuelve { requiere_confirmacion, bajas, total } si las bajas pasan del 30 % (mín. 500) y no se confirmó.
 // opts.extraFinal(bajas): sentencias adicionales para el batch final.
-export async function cerrarCarga(db, c, tabla, { nuevas = 0, cambiadas = 0, existentes = 0, completa = false, cuentas = null, confirmar = false }, opts = {}) {
+export async function cerrarCarga(db, c, tabla, { nuevas = 0, cambiadas = 0, existentes = 0, completa = false, eliminar_faltantes = false, cuentas = null, confirmar = false }, opts = {}) {
   let bajas = 0;
-  if (completa === true && Array.isArray(cuentas)) {
+  if (eliminar_faltantes === true && completa === true && Array.isArray(cuentas)) {
     const enArchivo = new Set(cuentas.map(cuentaCliente));
     const enBase = (await db.prepare(`SELECT cuenta FROM ${tabla}`).all()).results.map((r) => r.cuenta);
     const sobran = enBase.filter((k) => !enArchivo.has(k));
-    if (sobran.length > Math.max(500, Math.floor(enBase.length * 0.3)) && confirmar !== true) {
+    if (sobran.length > 0 && confirmar !== true) {
       return { requiere_confirmacion: true, bajas: sobran.length, total: enBase.length };
     }
     for (let i = 0; i < sobran.length; i += 90 * 20) {

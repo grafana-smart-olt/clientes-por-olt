@@ -114,15 +114,19 @@ function cliParsearBase(texto) {
     vistas.add(fila.cuenta);
     const e = fila.estado_contrato.toLowerCase();
     const eNom = fila.estado_contrato || "(vacío)"; res.estados[eNom] = (res.estados[eNom] || 0) + 1;
-    if (e === "suspendido") res.conteos.suspendido++; else if (e === "prospecto") res.conteos.prospecto++; else if (e !== "activo") res.conteos.otros++;
-    if (e !== "activo") { res.noActivas++; continue; }
+    if (e === "activo") res.conteos.activo++; else if (e === "suspendido") res.conteos.suspendido++; else if (e === "prospecto") res.conteos.prospecto++; else res.conteos.otros++;
+    if (e !== "activo") res.noActivas++;
     const s = fila.sucursal || "(vacía)";
     res.sucursales[s] = (res.sucursales[s] || 0) + 1;
     res.filas.push(fila);
   }
   // ONU repetida entre cuentas activas: gana la de contrato más reciente
   const porSerial = new Map();
-  for (const f of res.filas) { const sn = cliNormSerial(f.serial_onu); if (sn) { if (!porSerial.has(sn)) porSerial.set(sn, []); porSerial.get(sn).push(f); } }
+  for (const f of res.filas) {
+    if (f.estado_contrato.toLowerCase() !== "activo") continue;
+    const sn = cliNormSerial(f.serial_onu);
+    if (sn) { if (!porSerial.has(sn)) porSerial.set(sn, []); porSerial.get(sn).push(f); }
+  }
   const pierde = new Set();
   for (const [sn, lista] of porSerial) {
     if (lista.length < 2) continue;
@@ -137,8 +141,13 @@ function cliParsearBase(texto) {
   if (pierde.size) res.filas = res.filas.filter((f) => !pierde.has(f));
   // conteos finales sobre lo que realmente entra
   res.sucursales = {};
-  for (const f of res.filas) { const s = f.sucursal || "(vacía)"; res.sucursales[s] = (res.sucursales[s] || 0) + 1; if (cliNormSerial(f.serial_onu)) res.conSerial++; }
-  res.conteos.activo = res.filas.length;
+  res.conteos.activo = 0;
+  for (const f of res.filas) {
+    const s = f.sucursal || "(vacía)";
+    res.sucursales[s] = (res.sucursales[s] || 0) + 1;
+    if (cliNormSerial(f.serial_onu)) res.conSerial++;
+    if (f.estado_contrato.toLowerCase() === "activo") res.conteos.activo++;
+  }
   return res;
 }
 
@@ -266,7 +275,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
     try {
       const d = await apiGet("/clientes/bases");
       cont.innerHTML = d.vigentes.length
-        ? `<table class="rows-table"><thead><tr><th>Sucursal</th><th>Clientes activos en la base</th><th>Última carga</th><th>Cambios en esa carga</th><th>Archivo</th><th>Subida por</th></tr></thead><tbody>${
+        ? `<table class="rows-table"><thead><tr><th>Sucursal</th><th>Clientes en la base</th><th>Última carga</th><th>Cambios en esa carga</th><th>Archivo</th><th>Subida por</th></tr></thead><tbody>${
             d.vigentes.map((b) => `<tr><td>${esc(b.sucursal)}</td><td>${formatearMiles(b.total_acum || 0)}</td><td>${fmtFecha(b.fecha_base)}</td><td>+${formatearMiles(b.nuevas || 0)}${b.cambiadas ? ` · ${formatearMiles(b.cambiadas)} actualizadas` : ""}${b.bajas ? ` · ${formatearMiles(b.bajas)} bajas` : ""}</td><td>${esc(b.archivo)}</td><td>${esc(b.usuario)}</td></tr>`).join("")}</tbody><tfoot><tr><td><strong>Total</strong></td><td><strong>${formatearMiles(d.vigentes.reduce((t, b) => t + (b.total_acum || 0), 0))}</strong></td><td colspan="4"></td></tr></tfoot></table>`
         : '<p class="hint">Todavía no hay ninguna base cargada.</p>';
     } catch (err) { cont.innerHTML = `<p class="msg error">${esc(err.message)}</p>`; }
@@ -330,7 +339,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
       el("cli_prev_desc").textContent = a.malformadas.length + a.sinCuenta + a.repetidas;
       el("cli_prev_det_desc").textContent = `${a.malformadas.length} mal formadas · ${a.sinCuenta} sin número de cuenta · ${a.repetidas} cuentas repetidas`;
       el("cli_prev_activos").textContent = a.conteos.activo;
-      el("cli_prev_estados").textContent = `(se ignoran ${formatearMiles(a.noActivas)} no activas: Suspendidos ${a.conteos.suspendido} · Prospectos ${a.conteos.prospecto} · Otros ${a.conteos.otros}; y ${a.duplicadas.reduce((t, d) => t + d.descartadas.length, 0)} ONU repetida(s) descartadas)`;
+      el("cli_prev_estados").textContent = `(también entran para actualizar estado: Suspendidos ${formatearMiles(a.conteos.suspendido)} · Prospectos ${formatearMiles(a.conteos.prospecto)} · Otros ${formatearMiles(a.conteos.otros)}; y ${a.duplicadas.reduce((t, d) => t + d.descartadas.length, 0)} ONU repetida(s) activas descartadas)`;
       el("cli_prev_serial").textContent = a.filas.length ? Math.round(100 * a.conSerial / a.filas.length) + " %" : "—";
       el("cli_prev_malas").innerHTML = a.malformadas.length
         ? "<p class=\"hint\">Filas descartadas por estar mal formadas (se pueden corregir en Grafana y volver a cargar):</p><ul>" + a.malformadas.slice(0, 20).map((m) => `<li>Línea ${m.linea}: ${esc(m.texto)}…</li>`).join("") + (a.malformadas.length > 20 ? `<li>… y ${a.malformadas.length - 20} más</li>` : "") + "</ul>"
@@ -340,10 +349,10 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
       el("cli_btn_cargar").disabled = false;
       if (sinSuc) {
         el("cli_btn_cargar").disabled = true;
-        showMsg(msg, `No se puede cargar este archivo: trae ${formatearMiles(sinSuc)} cuentas activas sin sucursal.`, false);
+        showMsg(msg, `No se puede cargar este archivo: trae ${formatearMiles(sinSuc)} cuentas sin sucursal.`, false);
       } else if (!a.filas.length) {
         el("cli_btn_cargar").disabled = true;
-        showMsg(msg, "El archivo no trae ningún cliente Activo.", false);
+        showMsg(msg, "El archivo no trae ningún cliente válido.", false);
       } else showMsg(msg, "Archivo analizado. Revisa el resumen y confirma la carga.", true);
     } catch (err) { showMsg(msg, err.message, false); }
   };
@@ -351,6 +360,27 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
 
   async function cliPurgar() {
     for (let i = 0; i < 100; i++) { const r = await apiSend("/clientes/carga/purgar", "POST", {}); if (!r.pendientes) break; }
+  }
+
+  function confirmarBajasModal(sucursal, bajas, total) {
+    return new Promise((resolve) => {
+      const ov = document.createElement("div");
+      ov.className = "modal-overlay";
+      ov.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true">
+        <h3>Eliminar clientes que no están en el archivo</h3>
+        <p>En <strong>${esc(String(sucursal).toUpperCase())}</strong> hay <strong>${formatearMiles(bajas)}</strong> de <strong>${formatearMiles(total)}</strong> clientes en la base de datos que no aparecen en este archivo.</p>
+        <p>¿Deseas eliminarlos de la base de datos? Si eliges <strong>No</strong>, se guardarán los cambios del archivo sin borrar ningún cliente.</p>
+        <div class="modal-botones">
+          <button type="button" class="btn-modal-si" id="bajas_si">Sí</button>
+          <button type="button" class="btn-modal-no" id="bajas_no">No</button>
+        </div>
+      </div>`;
+      document.body.appendChild(ov);
+      const fin = (v) => { ov.remove(); resolve(v); };
+      ov.querySelector("#bajas_si").addEventListener("click", () => fin(true));
+      ov.querySelector("#bajas_no").addEventListener("click", () => fin(false));
+      ov.querySelector("#bajas_no").focus();
+    });
   }
 
   // ---- Cola nocturna: el archivo se guarda comprimido en trozos y la app lo aplica de noche (12:00 am Caracas) ----
@@ -363,7 +393,8 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
   const cliEncolarGrafana = async (lista, a) => {
     const msg = el("cli_msg_carga"), btn = el("cli_btn_cargar");
     if (typeof CompressionStream === "undefined") return showMsg(msg, "Este navegador no puede comprimir el archivo. Desmarca «Aplicar de noche» o usa Chrome/Edge actualizado.", false);
-    if (!confirm(`Se guardará el archivo (${formatearMiles(a.filas.length)} clientes activos de ${lista.length} sucursal(es): ${lista.map(([n]) => n.toUpperCase()).join(", ")}) en la cola.\n\nDe noche (12:00 am, hora de Caracas) la app lo aplica solo, hasta ${formatearMiles(60000)} cambios por noche; si falta, continúa la noche siguiente. Cada sucursal reemplaza a la suya cuando termina.\n\nSi para alguna sucursal ya había un archivo esperando en la cola, este lo reemplaza. ¿Continuar?`)) return false;
+    const eliminarFaltantes = !!(el("cli_eliminar_faltantes") && el("cli_eliminar_faltantes").checked);
+    if (!confirm(`Se guardará el archivo (${formatearMiles(a.filas.length)} clientes de ${lista.length} sucursal(es): ${lista.map(([n]) => n.toUpperCase()).join(", ")}) en la cola.\n\nDe noche (12:00 am, hora de Caracas) la app lo aplica solo, hasta ${formatearMiles(60000)} cambios por noche; si falta, continúa la noche siguiente.\n\nSi para alguna sucursal ya había un archivo esperando en la cola, este lo reemplaza. ¿Continuar?`)) return false;
     btn.disabled = true;
     const hechas = []; let cargaId = null;
     try {
@@ -374,7 +405,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
         cargaId = ini.carga_id;
         await apiSend("/clientes/cola/subir", "POST", { carga_id: cargaId, abrir: true });
         const trozos = []; for (let i = 0; i < filas.length; i += CLI_COLA_FILAS) trozos.push(filas.slice(i, i + CLI_COLA_FILAS));
-        const cuentas = filas.map(cliCuenta).filter(Boolean);
+        const cuentas = eliminarFaltantes ? filas.map(cliCuenta).filter(Boolean) : [];
         const tcuentas = []; for (let i = 0; i < cuentas.length; i += CLI_COLA_CUENTAS) tcuentas.push(cuentas.slice(i, i + CLI_COLA_CUENTAS));
         const tareas = trozos.map((t, seq) => ({ tipo: "filas", seq, datos: t })).concat(tcuentas.map((t, seq) => ({ tipo: "cuentas", seq, datos: t })));
         let sig = 0, subidos = 0;
@@ -387,7 +418,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
           }
         };
         await Promise.all(Array.from({ length: Math.min(CLI_PARALELO, tareas.length) }, trabajador));
-        await apiSend("/clientes/cola/encolar", "POST", { carga_id: cargaId, total_chunks: trozos.length, cuentas_chunks: tcuentas.length, completa: true, filas: filas.length });
+        await apiSend("/clientes/cola/encolar", "POST", { carga_id: cargaId, total_chunks: trozos.length, cuentas_chunks: tcuentas.length, completa: eliminarFaltantes, filas: filas.length });
         cargaId = null;
         hechas.push(`${sucursal}: ${formatearMiles(filas.length)} clientes en cola`);
       }
@@ -412,7 +443,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
         const avance = c.estado === "lista" ? "100 %" : c.total_chunks ? Math.min(100, Math.round(100 * c.sig / c.total_chunks)) + " %" : "—";
         const cambios = `+${formatearMiles(c.nuevas)} nuevos` + (c.cambiadas ? `, ${formatearMiles(c.cambiadas)} actualizados` : "") + (c.estado === "lista" && c.bajas ? `, ${formatearMiles(c.bajas)} bajas` : "");
         let accion = "";
-        if (c.estado === "espera_confirmacion") accion = `<span class="hint">Deja fuera a ${formatearMiles(c.bajas)} de ${formatearMiles(c.total_base)} clientes.</span> <button type="button" data-cola="confirmar" data-id="${c.carga_id}">Confirmar bajas</button> <button type="button" data-cola="cancelar" data-id="${c.carga_id}">Cancelar carga</button>`;
+        if (c.estado === "espera_confirmacion") accion = `<span class="hint">Deja fuera a ${formatearMiles(c.bajas)} de ${formatearMiles(c.total_base)} clientes.</span> <button type="button" data-cola="revisar_bajas" data-id="${c.carga_id}" data-suc="${esc(c.sucursal)}" data-bajas="${c.bajas}" data-total="${c.total_base}">Responder bajas</button> <button type="button" data-cola="cancelar" data-id="${c.carga_id}">Cancelar carga</button>`;
         else if (c.estado === "pendiente") accion = `<button type="button" data-cola="cancelar" data-id="${c.carga_id}">Cancelar</button>`;
         else if (c.error) accion = `<span class="hint">${esc(c.error)}</span>`;
         return `<tr><td>${esc(c.sucursal)}</td><td>${esc(c.archivo || "")}</td><td>${ESTADO_COLA[c.estado] || c.estado}</td><td>${avance}</td><td>${cambios}</td><td>${accion}</td></tr>`;
@@ -440,8 +471,14 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
   document.addEventListener("click", async (ev) => {
     const t = ev.target.closest && ev.target.closest("[data-cola]"); if (!t) return;
     const accion = t.dataset.cola, id = Number(t.dataset.id);
+    if (accion === "revisar_bajas") {
+      const eliminar = await confirmarBajasModal(t.dataset.suc, Number(t.dataset.bajas), Number(t.dataset.total));
+      t.disabled = true;
+      try { await apiSend("/clientes/cola/accion", "POST", { carga_id: id, accion: eliminar ? "confirmar" : "omitir_bajas" }); } catch (e) { alert(e.message); }
+      cliCargarCola(); cliCargarBases();
+      return;
+    }
     if (accion === "cancelar" && !confirm("¿Cancelar esta carga? La base de la sucursal queda como estaba (lo ya aplicado no se deshace).")) return;
-    if (accion === "confirmar" && !confirm("Estos clientes se darán de baja de la base. ¿Es el archivo correcto y completo?")) return;
     t.disabled = true;
     try { await apiSend("/clientes/cola/accion", "POST", { carga_id: id, accion }); } catch (e) { alert(e.message); }
     cliCargarCola();
@@ -452,18 +489,19 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
     const msg = el("cli_msg_carga"), btn = el("cli_btn_cargar");
     if (!cliAnalisis) return showMsg(msg, "Analiza primero el archivo.", false);
     const a = cliAnalisis;
-    if (!a.filas.length || a.filas.some((f) => !f.sucursal)) return showMsg(msg, "El archivo no tiene clientes activos con sucursal: no se puede cargar.", false);
+    if (!a.filas.length || a.filas.some((f) => !f.sucursal)) return showMsg(msg, "El archivo no tiene clientes con sucursal: no se puede cargar.", false);
     const grupos = new Map();
     a.filas.forEach((f) => { if (!grupos.has(f.sucursal)) grupos.set(f.sucursal, []); grupos.get(f.sucursal).push(f); });
     const lista = [...grupos.entries()];
     if (el("cli_encolar") && el("cli_encolar").checked) return cliEncolarGrafana(lista, a);
+    const eliminarFaltantes = !!(el("cli_eliminar_faltantes") && el("cli_eliminar_faltantes").checked);
     let uso = null; try { uso = await apiGet("/clientes/uso-hoy"); } catch (e) { /* si falla, se confirma sin el dato */ }
     const lineaUso = uso
       ? `\n\nHoy llevas ${formatearMiles(uso.usado)} de ${formatearMiles(uso.tope)} cambios (quedan ${formatearMiles(uso.quedan)}). Este archivo escribe como máximo ${formatearMiles(a.filas.length)} (los clientes que ya estén iguales en la base no cuentan).` +
         (uso.usado + a.filas.length > uso.tope ? ` Con este archivo podrías pasar el límite: la carga se detiene al llegar y continúas mañana subiendo el MISMO archivo.` : "") +
         ` El contador se reinicia a las 8:00 pm (hora de Caracas).`
       : "";
-    if (!confirm(`La base de ${lista.length} sucursal(es) se REEMPLAZARÁ con este archivo (${formatearMiles(a.filas.length)} clientes activos): ${lista.map(([n]) => n.toUpperCase()).join(", ")}.\n\nSolo se escribe lo que cambió (nuevos, modificados y dados de baja). Máximo ${formatearMiles(CLI_TOPE_DIA)} cambios por día (límite del plan gratuito).${lineaUso}\n\n¿Continuar?`)) return;
+    if (!confirm(`Se actualizará la base de ${lista.length} sucursal(es) con este archivo (${formatearMiles(a.filas.length)} clientes): ${lista.map(([n]) => n.toUpperCase()).join(", ")}.\n\nSolo se escribe lo que cambió. Máximo ${formatearMiles(CLI_TOPE_DIA)} cambios por día (límite del plan gratuito).${lineaUso}\n\n¿Continuar?`)) return;
     btn.disabled = true;
     const hechas = [], conflictos = [];
     let cargaId = null, cambiosHoy = 0, tope = false;
@@ -492,14 +530,23 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
         };
         await Promise.all(Array.from({ length: Math.min(CLI_PARALELO, lotes.length) }, trabajador));
         const completa = !tope && revisadas >= filas.length;
-        const cuerpo = { carga_id: cargaId, ...t, completa, claves: completa ? filas.map(cliCuenta).filter(Boolean) : undefined, claves_tipo: "cuenta" };
+        const cuerpo = {
+          carga_id: cargaId,
+          ...t,
+          completa,
+          eliminar_faltantes: eliminarFaltantes,
+          claves: completa && eliminarFaltantes ? filas.map(cliCuenta).filter(Boolean) : undefined,
+          claves_tipo: "cuenta",
+        };
         let fin = await apiSend("/clientes/carga/finalizar", "POST", cuerpo);
         if (fin.requiere_confirmacion) {
-          if (!confirm(`${sucursal.toUpperCase()}: este archivo deja fuera a ${formatearMiles(fin.bajas)} de los ${formatearMiles(fin.total)} clientes que hay hoy en la base (más del 30 %). ¿Es el archivo correcto y completo de la sucursal? Si aceptas, esos clientes se darán de baja.`)) {
-            await apiSend("/clientes/carga/abortar", "POST", { carga_id: cargaId }); cargaId = null;
-            hechas.push(`${sucursal}: cancelada, no se dieron de baja clientes`); continue;
-          }
-          fin = await apiSend("/clientes/carga/finalizar", "POST", { ...cuerpo, confirmar_bajas: true });
+          const eliminar = await confirmarBajasModal(sucursal, fin.bajas, fin.total);
+          fin = await apiSend("/clientes/carga/finalizar", "POST", {
+            ...cuerpo,
+            eliminar_faltantes: eliminar,
+            confirmar_bajas: eliminar,
+            claves: eliminar ? cuerpo.claves : undefined,
+          });
         }
         cargaId = null;
         hechas.push(`${fin.sucursal}: +${formatearMiles(t.nuevas)} nuevos${t.cambiadas ? `, ${formatearMiles(t.cambiadas)} actualizados` : ""}${fin.bajas ? `, ${formatearMiles(fin.bajas)} bajas` : ""} (total ${formatearMiles(fin.filas)})`);

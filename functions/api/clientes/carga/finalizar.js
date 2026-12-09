@@ -21,12 +21,13 @@ export async function onRequestPost({ request, env }) {
 
   const tabla = await tablaDe(db, c.sucursal);
   if (!tabla || !TABLA_OK.test(tabla)) return badRequest("La sucursal no tiene tabla (¿falta ejecutar schema.sql?).");
+  const eliminarFaltantes = b.eliminar_faltantes === true;
   let cuentas = null;
-  // Solo se dan de baja clientes si la lista viene como números de cuenta (una página vieja mandaba seriales y borraría todo)
-  if (b.completa === true && Array.isArray(b.claves) && b.claves_tipo === "cuenta") {
+  // Solo se dan de baja clientes si se pidió eliminar faltantes y la lista viene como números de cuenta
+  if (eliminarFaltantes && b.completa === true && Array.isArray(b.claves) && b.claves_tipo === "cuenta") {
     if (b.claves.length > 400000) return badRequest("La lista de llaves es demasiado grande.");
     cuentas = b.claves;
   }
-  const r = await cerrarCarga(db, c, tabla, { nuevas, cambiadas, existentes, completa: b.completa === true, cuentas, confirmar: b.confirmar_bajas === true });
+  const r = await cerrarCarga(db, c, tabla, { nuevas, cambiadas, existentes, completa: b.completa === true, eliminar_faltantes: eliminarFaltantes, cuentas, confirmar: b.confirmar_bajas === true });
   return json(r);
 }

@@ -142,9 +142,9 @@
 
     <div class="cli-dos-archivos">
       <div class="field">
-        <label>Archivo de Grafana (.csv) — reemplaza la base de cada sucursal que trae</label>
+        <label>Archivo de Grafana (.csv) — agrega o actualiza clientes por sucursal</label>
         <input type="file" id="cli_archivo" accept=".csv,.txt" />
-        <small>Solo entran los clientes con Estado del contrato "Activo". Si una ONU está en más de una cuenta activa se conserva la de contrato más reciente y se te avisa. Solo se escribe lo que cambió (máximo 80.000 cambios por día: si se llega al tope, al día siguiente subes el MISMO archivo y continúa). La fecha sale del nombre del archivo (UTC, se muestra en hora de Caracas).</small>
+        <small>Entran todos los clientes con su Estado del contrato (Activo, Suspendido, Prospecto, etc.) para mantener su estado al día. Si una ONU está en más de una cuenta activa se conserva la de contrato más reciente y se te avisa. Solo se eliminan clientes faltantes si marcas la opción correspondiente. Solo se escribe lo que cambió (máximo 80.000 cambios por día: si se llega al tope, al día siguiente subes el MISMO archivo y continúa). La fecha sale del nombre del archivo (UTC, se muestra en hora de Caracas).</small>
       </div>
       <div class="field">
         <label>Archivo(s) de SmartOLT (.csv, "ONUs list") — puedes elegir varios a la vez</label>
@@ -176,7 +176,12 @@
         <input id="cli_sucursal" readonly />
         <small id="cli_aviso_sucursal"></small>
       </div>
-      <label class="check"><input type="checkbox" id="cli_encolar" checked /> Aplicar de noche (12:00 am, hora de Caracas) — recomendado: subes el archivo una vez y la app lo aplica sola, hasta 60.000 cambios por noche.</label>
+      <div>
+        <label class="check"><input type="checkbox" id="cli_encolar" checked /> Aplicar de noche (12:00 am, hora de Caracas) — recomendado: subes el archivo una vez y la app lo aplica sola, hasta 60.000 cambios por noche.</label>
+      </div>
+      <div style="margin-top: 6px;">
+        <label class="check"><input type="checkbox" id="cli_eliminar_faltantes" /> Eliminar de la base de datos los clientes que no estén aquí</label>
+      </div>
       <button id="cli_btn_cargar" class="hidden" type="button" tabindex="-1" aria-hidden="true"></button>
     </div>
     <div id="cli_aud_preview" class="hidden">
