@@ -20,13 +20,12 @@ export async function onRequestPost({ request, env }) {
   if (!onus.length) return json({ siguiente: null, resumen: await resumenAuditoria(env.DB, aud.id) });
 
   { const sin = await revisarCupo(env.DB); if (sin) return json(sin, 429); }
-  const { mapa, alguna } = await basesDesactualizadas(env.DB, aud);
   const lista = onus.map(claves);
   const mapas = await buscarClientes(env.DB, lista, { barrido: (await lecturasHoy(env.DB)) < LECT_SUAVE, sucursales: await contextoSucursales(env.DB), olts: onus.map((o) => o.olt_nombre) });
   await registrarUso(env.DB, "lect_recruce", mapas.lecturas);
   const stmts = onus.map((o, i) => {
     const { cliente: c, metodo } = cruzarUna(lista[i], mapas);
-    const desact = c ? (mapa.get(c.carga_id) ? 1 : 0) : (alguna ? 1 : 0);
+    const desact = 0;
     return env.DB.prepare(
       `UPDATE auditoria_onus SET carga_id = ?, base_desactualizada = ?, cuenta = ?, metodo_cruce = ?, cli_nombre = ?, cli_telefono = ?,
          cli_cedula = ?, cli_sector = ?, cli_estado_contrato = ?, cli_sucursal = ?, cli_tel_casa = ?, cli_tel_oficina = ?, cli_ident_externo = ? WHERE id = ?`)

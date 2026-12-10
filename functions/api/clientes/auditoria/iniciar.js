@@ -28,13 +28,9 @@ export async function onRequestPost({ request, env }) {
     env.DB.prepare("DELETE FROM auditoria_onus WHERE auditoria_id IN (SELECT id FROM auditorias WHERE total_onus = 0 AND fecha_subida < datetime('now','-1 day'))"),
     env.DB.prepare("DELETE FROM auditorias WHERE total_onus = 0 AND fecha_subida < datetime('now','-1 day')"),
   ]);
-  const bases = (await env.DB.prepare("SELECT id, sucursal, fecha_base, archivo FROM cargas_base WHERE estado = 'vigente' ORDER BY sucursal").all()).results;
+  const bases = (await env.DB.prepare("SELECT sucursal, fecha_base FROM cargas_base WHERE estado = 'vigente' ORDER BY sucursal").all()).results;
   if (!bases.length) return badRequest("Todavía no hay ninguna base de clientes cargada (Paso 2). Sube primero la base de Grafana.");
-  const tol = await leerParametro(env.DB, "tolerancia_base_horas", 12);
-  const estadoBases = bases.map((g) => {
-    const h = horasEntre(b.fecha_auditoria_local, g.fecha_base);
-    return { carga_id: g.id, sucursal: g.sucursal, fecha_base: g.fecha_base, archivo: g.archivo, horas: Math.round(h * 10) / 10, desactualizada: h > tol };
-  });
+  const estadoBases = bases.map((g) => ({ sucursal: g.sucursal, fecha_base: g.fecha_base }));
 
   const r = await env.DB.prepare(
     `INSERT INTO auditorias (archivo, olt_id_smartolt, olt_nombre, tarjeta, puerto, estado_filtro, fecha_auditoria_utc, fecha_auditoria_local, usuario, total_onus, ticket)
@@ -42,5 +38,4 @@ export async function onRequestPost({ request, env }) {
     .bind(String(b.archivo || "").slice(0, 250) || null, b.olt_id_smartolt ? String(b.olt_id_smartolt).slice(0, 20) : null, olt,
       entero(b.tarjeta), entero(b.puerto), b.estado_filtro ? String(b.estado_filtro).slice(0, 30) : null,
       FECHA_BASE_OK.test(String(b.fecha_auditoria_utc || "")) ? b.fecha_auditoria_utc : null, b.fecha_auditoria_local, currentUserEmail(request), ticket).run();
-  return json({ auditoria_id: r.meta.last_row_id, tolerancia_horas: tol, bases: estadoBases }, 201);
-}
+return json({ auditoria_id: r.meta.last_row_id, bases: estadoBases }, 201);}

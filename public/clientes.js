@@ -245,9 +245,23 @@ function cliResumenEstructuraSmartolt(onus) {
       .map(([tarjeta, puertos]) => ({ tarjeta, puertos: [...puertos].sort(ordNat) })),
   }));
 }
+
 // CLI-PURE-END
 if (typeof module !== "undefined") module.exports = { cliNormSerial, cliSerialEsCientifico, cliClave, cliFechaContrato, cliDecodificar, cliPartirLinea, cliParsearBase, cliFechaDeNombre, cliParsearNombreSmartolt, cliParsearAuditoria, cliResumenEstructuraSmartolt };
-
+function cliInfoAntiguedad(fechaBase) {
+  const iso = String(fechaBase || "").trim().replace(" ", "T");
+  if (!iso) return { nivel: "", clase: "", dias: null, texto: "" };
+  const ahoraCcs = new Date(Date.now() - 4 * 3600 * 1000).toISOString().slice(0, 19);
+  const tBase = Date.parse(iso + "Z");
+  const tHoy = Date.parse(ahoraCcs + "Z");
+  if (!Number.isFinite(tBase) || !Number.isFinite(tHoy)) return { nivel: "", clase: "", dias: null, texto: "" };
+  const dias = Math.max(0, (tHoy - tBase) / 86400000);
+  const dRed = Math.floor(dias);
+  const texto = dRed === 0 ? "Hoy" : `Hace ${dRed} ${dRed === 1 ? "día" : "días"}`;
+  const nivel = dias <= 7 ? "verde" : dias <= 14 ? "amarillo" : dias <= 21 ? "naranja" : "rojo";
+  const clase = "sem-" + nivel.toUpperCase();
+  return { nivel, clase, dias: dRed, texto };
+}
 // ---------------- Interfaz (solo navegador) ----------------
 if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
   const CLI_COLA_FILAS = 200, CLI_COLA_CUENTAS = 8000;   // trozos de la cola nocturna
@@ -276,7 +290,24 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
       const d = await apiGet("/clientes/bases");
       cont.innerHTML = d.vigentes.length
         ? `<table class="rows-table"><thead><tr><th>Sucursal</th><th>Clientes en la base</th><th>Última carga</th><th>Cambios en esa carga</th><th>Archivo</th><th>Subida por</th></tr></thead><tbody>${
-            d.vigentes.map((b) => `<tr><td>${esc(b.sucursal)}</td><td>${formatearMiles(b.total_acum || 0)}</td><td>${fmtFecha(b.fecha_base)}</td><td>+${formatearMiles(b.nuevas || 0)}${b.cambiadas ? ` · ${formatearMiles(b.cambiadas)} actualizadas` : ""}${b.bajas ? ` · ${formatearMiles(b.bajas)} bajas` : ""}</td><td>${esc(b.archivo)}</td><td>${esc(b.usuario)}</td></tr>`).join("")}</tbody><tfoot><tr><td><strong>Total</strong></td><td><strong>${formatearMiles(d.vigentes.reduce((t, b) => t + (b.total_acum || 0), 0))}</strong></td><td colspan="4"></td></tr></tfoot></table>`
+            d.vigentes.map((b) => {
+              const ant = cliInfoAntiguedad(b.fecha_base);
+              return `<tr>
+                <td>${esc(b.sucursal)}</td>
+                <td>${formatearMiles(b.total_acum || 0)}</td>
+                <td class="${ant.clase}" title="${esc(ant.texto)}">${fmtFecha(b.fecha_base)}${ant.texto ? ` <small>(${esc(ant.texto)})</small>` : ""}</td>
+                <td>+${formatearMiles(b.nuevas || 0)}${b.cambiadas ? ` · ${formatearMiles(b.cambiadas)} actualizadas` : ""}${b.bajas ? ` · ${formatearMiles(b.bajas)} bajas` : ""}</td>
+                <td>${esc(b.archivo)}</td>
+                <td>${esc(b.usuario)}</td>
+              </tr>`;
+            }).join("")}</tbody><tfoot><tr><td><strong>Total</strong></td><td><strong>${formatearMiles(d.vigentes.reduce((t, b) => t + (b.total_acum || 0), 0))}</strong></td><td colspan="4"></td></tr></tfoot></table>
+            <p class="hint" style="margin-top:8px;">
+              Antigüedad de la base:
+              <span class="cli-sem sem-VERDE">≤ 1 semana</span>
+              <span class="cli-sem sem-AMARILLO">2 semanas</span>
+              <span class="cli-sem sem-NARANJA">3 semanas</span>
+              <span class="cli-sem sem-ROJO">4+ semanas</span>
+            </p>`
         : '<p class="hint">Todavía no hay ninguna base cargada.</p>';
     } catch (err) { cont.innerHTML = `<p class="msg error">${esc(err.message)}</p>`; }
   }
@@ -835,30 +866,24 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
   const pausa2 = () => new Promise((r) => setTimeout(r, 0));
   el("cli_aud_btn_analizar").addEventListener("click", audAnalizar); window.cliAnalizarAuditoria = audAnalizar;
 
-  const textoDiferencia = (h) => {
-    if (h < 24) { const n = Math.round(h); return `${n} ${n === 1 ? "hora" : "horas"}`; }
-    const d = Math.round(h / 24); return `${d} ${d === 1 ? "día" : "días"}`;
-  };
-  const MESES_C = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-  const fechaCorta = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(iso || ""); return m ? `${+m[3]} ${MESES_C[+m[2] - 1]} · ${m[4]}:${m[5]}` : (iso || ""); };
   const SVG_OJO = `<svg viewBox="0 0 120 100" width="84" height="70" aria-hidden="true"><defs><linearGradient id="gOjo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC83A"/><stop offset="1" stop-color="#F29A00"/></linearGradient></defs><path d="M6 46C26 14 94 14 114 46C94 78 26 78 6 46Z" fill="url(#gOjo)"/><ellipse cx="58" cy="46" rx="30" ry="25" fill="#fff"/><circle cx="58" cy="46" r="16" fill="#F5A300"/><circle cx="58" cy="46" r="10" fill="#1d1d1d"/><circle cx="54" cy="42" r="3" fill="#fff" opacity=".6"/><path d="M84 58L110 100H58Z" fill="#E8503A" stroke="#E8503A" stroke-width="6" stroke-linejoin="round"/><path d="M84 66L102 95H66Z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><rect x="82" y="73" width="4" height="12" rx="2" fill="#E8503A"/><circle cx="84" cy="90" r="2.4" fill="#E8503A"/></svg>`;
   const SVG_LUPA = `<svg viewBox="0 0 64 64" width="46" height="46" aria-hidden="true"><path d="M10 6h26l12 12v34a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4Z" fill="#fff" stroke="#111" stroke-width="3" stroke-linejoin="round"/><path d="M36 6v10a2 2 0 0 0 2 2h10Z" fill="#FFB84D" stroke="#111" stroke-width="3" stroke-linejoin="round"/><path d="M14 18h14M14 27h22M14 36h16M14 45h12" stroke="#111" stroke-width="3" stroke-linecap="round"/><path d="M47 47l11 11" stroke="#111" stroke-width="9" stroke-linecap="round"/><path d="M47 47l11 11" stroke="#F4645F" stroke-width="4" stroke-linecap="round"/><circle cx="38" cy="38" r="12" fill="#fff" stroke="#111" stroke-width="3"/><circle cx="38" cy="38" r="8" fill="#74D6FF" stroke="#111" stroke-width="2"/></svg>`;
-  function confirmarDiferenciaFechas(bases, fechaSmart, nLote) {
+  function confirmarDiferenciaFechas(conteo, nLote) {
     return new Promise((resolve) => {
+      const circulo = (color, titulo) => `<span title="${titulo}" style="display:inline-block;width:13px;height:13px;border-radius:50%;background:${color};border:1px solid rgba(0,0,0,.22);vertical-align:-2px;margin:0 2px;"></span>`;
+      const partes = [];
+      if (conteo.amarillo) partes.push(`<b>${conteo.amarillo}</b> ${conteo.amarillo === 1 ? "sucursal" : "sucursales"} en ${circulo("#EAB308", "Amarillo (2 semanas)")}`);
+      if (conteo.naranja) partes.push(`<b>${conteo.naranja}</b> ${partes.length ? "" : (conteo.naranja === 1 ? "sucursal " : "sucursales ")}en ${circulo("#F97316", "Naranja (3 semanas)")}`);
+      if (conteo.rojo) partes.push(`<b>${conteo.rojo}</b> ${partes.length ? "" : (conteo.rojo === 1 ? "sucursal " : "sucursales ")}en ${circulo("#DC2626", "Rojo (4+ semanas)")}`);
+      const resumen = partes.length > 1 ? partes.slice(0, -1).join(", ") + " y " + partes[partes.length - 1] : partes[0];
+
       const ov = document.createElement("div");
       ov.className = "modal-overlay";
-      const bloques = bases.map((b) => `
-        <div class="dif-bloque">
-          <div class="dif-linea2">${SVG_LUPA}<span>Hay <b>${textoDiferencia(b.horas)}</b> entre SmartOLT y Grafana${bases.length > 1 ? " (" + esc(b.sucursal) + ")" : ""}</span></div>
-          <div class="dif-fechas">
-            <div><div class="dif-plat">SmartOLT</div><div class="dif-fecha">${fechaCorta(fechaSmart)}</div></div>
-            <div class="dif-vs">vs</div>
-            <div><div class="dif-plat">Grafana${bases.length > 1 ? "" : " · " + esc(b.sucursal)}</div><div class="dif-fecha">${fechaCorta(b.fecha_base)}</div></div>
-          </div>
-        </div>`).join("");
       ov.innerHTML = `<div class="modal-box modal-dif" role="dialog" aria-modal="true">
         <div class="dif-ojo">${SVG_OJO}</div>
-        ${bloques}
+        <div class="dif-bloque">
+          <div class="dif-linea2">${SVG_LUPA}<span>Tienes ${resumen}.</span></div>
+        </div>
         ${nLote > 1 ? `<p class="hint">Es el primer aviso del lote de ${nLote} archivos: si continúas, no se vuelve a preguntar en los demás.</p>` : ""}
         <p class="dif-pregunta">¿Seguro que quieres proseguir con la carga?</p>
         <div class="modal-botones"><button type="button" class="btn-secondary" id="dif_no">Cancelar</button><button type="button" class="btn-primary" id="dif_si">Sí, continuar</button></div>
@@ -880,17 +905,21 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
         ticket: it.ticket || null,
       });
       audId = ini.auditoria_id;
-      const fechaSmart = hora.length === 16 ? hora + ":00" : hora;
-      const difs = ini.bases.filter((b) => b.desactualizada);
-      if (difs.length && !(opts.acepta && opts.acepta.ok)) {
-        if (!(await confirmarDiferenciaFechas(difs, fechaSmart, opts.nLote || 1))) {
+      const conteo = { amarillo: 0, naranja: 0, rojo: 0 };
+      (ini.bases || []).forEach((b) => {
+        const n = cliInfoAntiguedad(b.fecha_base).nivel;
+        if (n === "amarillo" || n === "naranja" || n === "rojo") conteo[n]++;
+      });
+      const hayAlerta = conteo.amarillo + conteo.naranja + conteo.rojo > 0;
+      if (hayAlerta && !(opts.acepta && opts.acepta.ok)) {
+        if (!(await confirmarDiferenciaFechas(conteo, opts.nLote || 1))) {
           try { await apiSend("/clientes/auditoria/abortar", "POST", { auditoria_id: audId }); } catch (e) {}
           audId = null;
           return null;
         }
         if (opts.acepta) opts.acepta.ok = true;
       }
-      const avisos = difs.map((b) => `Se cargó con ${textoDiferencia(b.horas)} de diferencia entre la base de Grafana de ${b.sucursal} (${fmt(b.fecha_base)}) y SmartOLT (${fmt(fechaSmart)}). Si quieres, sube un archivo más cercano en fecha y pulsa «Re-cruzar».`);
+      const avisos = [];
       let lecturas = 0;
       for (let i = 0; i < it.a.onus.length; i += LOTE_AUD) {
         const rl = await apiSend("/clientes/auditoria/lote", "POST", { auditoria_id: audId, onus: it.a.onus.slice(i, i + LOTE_AUD) });

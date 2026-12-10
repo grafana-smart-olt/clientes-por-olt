@@ -58,7 +58,6 @@ export async function onRequestPost({ request, env }) {
   const cruces = new Array(onus.length);
 
   if (pendientesIdx.length) {
-    const { mapa, alguna } = await basesDesactualizadas(env.DB, aud);
     const listaPend = pendientesIdx.map((i) => claves(onus[i]));
     const leidasHoy = await lecturasHoy(env.DB);
     mapas = await buscarClientes(env.DB, listaPend, {
@@ -69,7 +68,7 @@ export async function onRequestPost({ request, env }) {
     leidasTotal += mapas.lecturas || 0;
     pendientesIdx.forEach((origIdx, j) => {
       const { cliente: c, metodo } = cruzarUna(listaPend[j], mapas);
-      cruces[origIdx] = { c, metodo, desact: c ? (mapa.get(c.carga_id) ? 1 : 0) : (alguna ? 1 : 0) };
+      cruces[origIdx] = { c, metodo, desact: 0 };
     });
   }
 
