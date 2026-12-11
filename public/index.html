@@ -134,10 +134,10 @@
     <h2>Repositorio de clientes: Grafana y SmartOLT</h2>
     <p class="hint">Contiene datos personales (cédulas, teléfonos). Solo administrador y supervisor.</p>
 
-    <h3>1. Carga de archivos: Grafana y SmartOLT</h3>
+    <h3>1. Carga de archivos: Grafana, SmartOLT y Repositorio de Tickets</h3>
     <p class="hint">
-      Sube en esta misma pantalla el archivo de <strong>Grafana</strong> (Detalle de Cuentas) y/o el de <strong>SmartOLT</strong> (ONUs list). Puedes subir solo uno o los dos.
-      Si subes los dos, primero se actualiza la base de clientes y después las ONUs de SmartOLT se cruzan con esa base ya actualizada.
+      Sube en esta misma pantalla el archivo de <strong>Grafana</strong> (Detalle de Cuentas) y/o los de <strong>SmartOLT</strong> (ONUs list).
+      También puedes cargar tu archivo Excel con el mapeo <strong>Ticket ↔ SmartOLT</strong> para asignar los tickets automáticamente al cruzar.
     </p>
 
     <div class="cli-dos-archivos">
@@ -150,6 +150,19 @@
         <label>Archivo(s) de SmartOLT (.csv, "ONUs list") — puedes elegir varios a la vez</label>
         <input type="file" id="cli_aud_archivo" accept=".csv,.txt" multiple />
         <small>Separado por <code>;</code>. La hora del nombre del archivo viene en UTC y se muestra convertida a hora de Caracas para que la confirmes. Cada ONU se cruza con la base de todas las sucursales cargadas.</small>
+      </div>
+      <div class="field cli-repo-card">
+        <label for="cli_ticket_repo_archivo">Repositorio de Tickets y SmartOLT (.xlsx, .xls, .csv)</label>
+        <input type="file" id="cli_ticket_repo_archivo" accept=".xlsx,.xls,.csv" />
+        <small>
+          Prepara un Excel con dos columnas llamadas <strong>"Ticket"</strong> y <strong>"SmartOLT"</strong>, colocando el nombre del SmartOLT exactamente como viene en el nombre del archivo CSV.
+          Si un archivo no está declarado aquí, se te preguntará su ticket manualmente al analizar.
+        </small>
+        <div class="cli-repo-acciones">
+          <button id="cli_ticket_repo_plantilla" class="btn-secondary" type="button">Descargar plantilla Excel</button>
+          <button id="cli_ticket_repo_limpiar" class="btn-secondary hidden" type="button">Limpiar</button>
+        </div>
+        <div id="cli_ticket_repo_estado" class="cli-repo-estado"></div>
       </div>
     </div>
     <button id="cli_u_analizar" class="btn-secondary" type="button">1. Analizar archivos</button>

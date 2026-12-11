@@ -245,9 +245,176 @@ function cliResumenEstructuraSmartolt(onus) {
       .map(([tarjeta, puertos]) => ({ tarjeta, puertos: [...puertos].sort(ordNat) })),
   }));
 }
+// ---- Repositorio Excel: Ticket <-> nombre de archivo SmartOLT ----
+function cliLimpiarTicket(v) {
+  let s = String(v ?? "").trim();
+  if (/^\d+[.,]0+$/.test(s)) s = s.replace(/[.,]0+$/, "");
+  return { ticket: s, valido: /^[0-9]+$/.test(s) };
+}
 
+function cliNormNombreArchivoSmartolt(nombre) {
+  const base = String(nombre ?? "").trim().split(/[/\\]/).pop().trim();
+  const minusc = base.toLowerCase();
+  const sinExt = minusc.replace(/\.(csv|txt)$/i, "");
+  return { exacto: base, minusc, sinExt };
+}
+
+function cliParsearRepositorioTicketsAOA(aoa) {
+  if (!Array.isArray(aoa) || !aoa.length) {
+    throw new Error("El archivo del repositorio de tickets está vacío.");
+  }
+  const ALIAS_TICKET = new Set(["ticket", "numero de ticket", "nro de ticket", "nro ticket", "n ticket", "no ticket", "num ticket"]);
+  const ALIAS_SMARTOLT = new Set(["smartolt", "smart olt", "smart_olt", "nombre smartolt", "archivo smartolt", "nombre archivo", "archivo"]);
+  let headerIdx = -1, idxTicket = -1, idxSmartolt = -1;
+  const maxScan = Math.min(aoa.length, 15);
+  for (let r = 0; r < maxScan; r++) {
+    const row = Array.isArray(aoa[r]) ? aoa[r] : [];
+    const norm = row.map((c) => cliNormEncabezado(c));
+    let it = norm.indexOf("ticket");
+    if (it < 0) it = norm.findIndex((h) => ALIAS_TICKET.has(h));
+    let is = norm.indexOf("smartolt");
+    if (is < 0) is = norm.indexOf("smart olt");
+    if (is < 0) is = norm.findIndex((h) => ALIAS_SMARTOLT.has(h));
+    if (it >= 0 && is >= 0 && it !== is) {
+      headerIdx = r; idxTicket = it; idxSmartolt = is;
+      break;
+    }
+  }
+  if (headerIdx < 0) {
+    throw new Error('El archivo debe contener dos columnas llamadas "Ticket" y "SmartOLT".');
+  }
+  const porClave = new Map();
+  const invalidas = [];
+  let totalFilas = 0, duplicados = 0;
+  for (let r = headerIdx + 1; r < aoa.length; r++) {
+    const row = Array.isArray(aoa[r]) ? aoa[r] : [];
+    const tRaw = row[idxTicket];
+    const sRaw = row[idxSmartolt];
+    const sNorm = cliNormNombreArchivoSmartolt(sRaw);
+    const tStr = String(tRaw ?? "").trim();
+    if (!tStr && !sNorm.exacto) continue;
+    totalFilas++;
+    if (!sNorm.exacto) {
+      invalidas.push({ fila: r + 1, ticket: tStr, smartolt: "", motivo: "Falta el nombre de SmartOLT" });
+      continue;
+    }
+    const tLimpio = cliLimpiarTicket(tRaw);
+    if (!tLimpio.valido) {
+      invalidas.push({ fila: r + 1, ticket: tStr, smartolt: sNorm.exacto, motivo: "El Ticket debe contener solo dígitos (0-9)" });
+      continue;
+    }
+    const clave = sNorm.sinExt || sNorm.minusc;
+    if (porClave.has(clave)) duplicados++;
+    porClave.set(clave, {
+      ticket: tLimpio.ticket,
+      smartolt: sNorm.exacto,
+      claveMinusc: sNorm.minusc,
+      claveSinExt: sNorm.sinExt,
+      fila: r + 1,
+    });
+  }
+  return { mapeos: [...porClave.values()], totalFilas, invalidas, duplicados };
+}
+
+function cliParsearRepositorioTicketsBuffer(buffer, xlsxLib) {
+  if (!xlsxLib || typeof xlsxLib.read !== "function") {
+    throw new Error("No está disponible el lector de Excel (XLSX).");
+  }
+  const wb = xlsxLib.read(buffer, { type: "array" });
+  if (!wb || !Array.isArray(wb.SheetNames) || !wb.SheetNames.length) {
+    throw new Error("El archivo Excel no contiene hojas.");
+  }
+  let ultimoError = null;
+  for (const nombreHoja of wb.SheetNames) {
+    const ws = wb.Sheets[nombreHoja];
+    if (!ws) continue;
+    const aoa = xlsxLib.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+    try {
+      const res = cliParsearRepositorioTicketsAOA(aoa);
+      return { ...res, hoja: nombreHoja };
+    } catch (err) {
+      ultimoError = err;
+    }
+  }
+  throw ultimoError || new Error('El archivo debe contener dos columnas llamadas "Ticket" y "SmartOLT".');
+}
+
+function cliBuscarTicketEnRepositorio(nombreArchivo, mapeos) {
+  if (!nombreArchivo || !Array.isArray(mapeos) || !mapeos.length) return null;
+  const n = cliNormNombreArchivoSmartolt(nombreArchivo);
+  if (!n.exacto) return null;
+  for (const m of mapeos) {
+    if (String(m.smartolt || "").trim() === n.exacto) {
+      return { ticket: m.ticket, smartolt: m.smartolt, coincidencia: "exacta" };
+    }
+  }
+  for (const m of mapeos) {
+    const cm = String(m.claveMinusc || String(m.smartolt || "").trim().toLowerCase());
+    if (cm === n.minusc) {
+      return { ticket: m.ticket, smartolt: m.smartolt, coincidencia: "nombre" };
+    }
+  }
+  for (const m of mapeos) {
+    const se = String(m.claveSinExt || String(m.smartolt || "").trim().toLowerCase().replace(/\.(csv|txt)$/i, ""));
+    if (se && se === n.sinExt) {
+      return { ticket: m.ticket, smartolt: m.smartolt, coincidencia: "sin_extension" };
+    }
+  }
+  return null;
+}
+
+function cliAgruparIdentificadosPorTicket(registros) {
+  if (!Array.isArray(registros) || !registros.length) return [];
+  const grupos = new Map();
+  let seq = 0;
+  for (const r of registros) {
+    if (!r) continue;
+    const tRaw = r.ticket === null || r.ticket === undefined ? "" : String(r.ticket).trim();
+    if (!tRaw || tRaw === "-") continue;
+    if (!grupos.has(tRaw)) grupos.set(tRaw, new Map());
+    const porUsuario = grupos.get(tRaw);
+    const sn = String(r.serial || r.sn_norm || r.sn || "").trim();
+    const cuenta = String(r.cuenta || "").trim();
+    const key = (sn || cuenta) ? `${sn}|${cuenta}` : `row-${++seq}`;
+    porUsuario.set(key, {
+      "Número de ticket": tRaw,
+      "Nombre": r.nombre || r.cli_nombre || "",
+      "Nro. de contrato": cuenta,
+      "Cédula": r.cedula || r.cli_ident_externo || r.cli_cedula || "",
+      "Teléfono": r.telefono || r.cli_tel_casa || r.cli_telefono || "",
+      "Teléfono oficina": r.telefono_oficina || r.cli_tel_oficina || "",
+      "Correo": r.correo || "",
+      "Sucursal": r.sucursal || r.cli_sucursal || "",
+      "Estado": r.estado || r.estado_geo || "",
+      "Oficina": r.oficina || "",
+      "OLT": r.olt || r.olt_nombre || "",
+      "Tarjeta": r.tarjeta ?? "",
+      "Puerto": r.puerto ?? "",
+      "Sector": r.sector || r.cli_sector || "",
+      "Municipio": r.municipio || "",
+      "Dirección": r.direccion || r.direccion_smartolt || "",
+      "Ubicación (SmartOLT)": r.ubicacion || "",
+      "Estatus Grafana": r.estatus_grafana || r.cli_estado_contrato || "",
+      "Estatus SmartOLT": r.estatus_olt || r.status || "",
+      "Serial ONU": sn,
+      "Método de cruce": r.metodo_cruce || "",
+      "Visto en SmartOLT": r.ultima_vez || r.fecha_auditoria_local || "",
+    });
+  }
+  return [...grupos.entries()]
+    .sort(([a], [b]) => (Number(a) || 0) - (Number(b) || 0) || a.localeCompare(b))
+    .map(([ticket, mapa]) => {
+      const filas = [...mapa.values()];
+      return {
+        ticket,
+        archivo: `${ticket}.xlsx`,
+        total: filas.length,
+        filas,
+      };
+    });
+}
 // CLI-PURE-END
-if (typeof module !== "undefined") module.exports = { cliNormSerial, cliSerialEsCientifico, cliClave, cliFechaContrato, cliDecodificar, cliPartirLinea, cliParsearBase, cliFechaDeNombre, cliParsearNombreSmartolt, cliParsearAuditoria, cliResumenEstructuraSmartolt };
+if (typeof module !== "undefined") module.exports = { cliNormSerial, cliSerialEsCientifico, cliClave, cliFechaContrato, cliDecodificar, cliPartirLinea, cliParsearBase, cliFechaDeNombre, cliParsearNombreSmartolt, cliParsearAuditoria, cliResumenEstructuraSmartolt, cliLimpiarTicket, cliNormNombreArchivoSmartolt, cliParsearRepositorioTicketsAOA, cliParsearRepositorioTicketsBuffer, cliBuscarTicketEnRepositorio, cliAgruparIdentificadosPorTicket };
 function cliInfoAntiguedad(fechaBase) {
   const iso = String(fechaBase || "").trim().replace(" ", "T");
   if (!iso) return { nivel: "", clase: "", dias: null, texto: "" };
@@ -625,11 +792,165 @@ function cliExportarExcel(datos, hoja, archivo, camposTexto = ["Nro. de contrato
 // ---------------- Auditoría SmartOLT (UI) ----------------
 if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo")) {
   const LOTE_AUD = 100;
-  let audAnalisis = null, audNombre = "", audMeta = null, audTicket = null, audLote = [];
+  const REPO_STORAGE_KEY = "cli_ticket_smartolt_repo_v1";
+  let audAnalisis = null, audNombre = "", audMeta = null, audTicket = null, audTicketOrigen = null, audLote = [];
+  let audIdentificadosAcum = [];
+  let repoMapeos = [], repoNombreArchivo = "";
   const el = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const fmt = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : (iso || ""); };
   const NOMBRE_METODO = { serial: "serial (SN)", contact: "Contact = cuenta", cuenta_en_name: "cuenta en Name", cedula_en_name: "cédula en Name", nombre: "nombre exacto único" };
+function guardarRepoStorage() {
+    try {
+      if (!repoMapeos.length) localStorage.removeItem(REPO_STORAGE_KEY);
+      else localStorage.setItem(REPO_STORAGE_KEY, JSON.stringify({ archivo: repoNombreArchivo, mapeos: repoMapeos }));
+    } catch (e) {}
+  }
+
+  function renderRepoEstado(avisoExtra = null) {
+    const box = el("cli_ticket_repo_estado");
+    const btnLimpiar = el("cli_ticket_repo_limpiar");
+    if (!box) return;
+    if (btnLimpiar) btnLimpiar.classList.toggle("hidden", !repoMapeos.length);
+    if (!repoMapeos.length && !avisoExtra) {
+      box.innerHTML = `<span class="hint">Sin repositorio Excel cargado. Si no subes ninguno, se te preguntará el ticket archivo por archivo.</span>`;
+      return;
+    }
+    const avisoHtml = avisoExtra ? `<div class="msg ${avisoExtra.ok ? "ok" : "error"}" style="margin-top:6px;">${esc(avisoExtra.texto)}</div>` : "";
+    if (!repoMapeos.length) {
+      box.innerHTML = avisoHtml;
+      return;
+    }
+    const filasPrev = repoMapeos.slice(0, 50).map((m) =>
+      `<tr><td>${esc(m.ticket)}</td><td class="col-mono" style="word-break:break-all;">${esc(m.smartolt)}</td></tr>`
+    ).join("");
+    box.innerHTML = `${avisoHtml}
+      <div class="cli-repo-resumen">
+        <strong>${formatearMiles(repoMapeos.length)} mapeo(s) activos</strong>${repoNombreArchivo ? ` <small>(${esc(repoNombreArchivo)})</small>` : ""}
+      </div>
+      <details class="cli-repo-detalles">
+        <summary>Ver mapeos declarados (${formatearMiles(repoMapeos.length)})</summary>
+        <div class="table-scroll" style="max-height:180px;margin-top:6px;">
+          <table class="rows-table" style="margin:0;">
+            <thead><tr><th>Ticket</th><th>SmartOLT</th></tr></thead>
+            <tbody>${filasPrev}${repoMapeos.length > 50 ? `<tr><td colspan="2" class="hint">… y ${formatearMiles(repoMapeos.length - 50)} más</td></tr>` : ""}</tbody>
+          </table>
+        </div>
+      </details>`;
+  }
+
+  function cargarRepoStorage() {
+    try {
+      const raw = localStorage.getItem(REPO_STORAGE_KEY);
+      if (!raw) { renderRepoEstado(); return; }
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.mapeos) && parsed.mapeos.length) {
+        repoMapeos = parsed.mapeos;
+        repoNombreArchivo = String(parsed.archivo || "");
+      }
+    } catch (e) {}
+    renderRepoEstado();
+  }
+
+  const inpRepo = el("cli_ticket_repo_archivo");
+  if (inpRepo) {
+    inpRepo.addEventListener("change", async () => {
+      const f = inpRepo.files && inpRepo.files[0];
+      if (!f) return;
+      try {
+        if (typeof XLSX === "undefined") throw new Error("El lector de Excel (XLSX) aún no cargó.");
+        const buf = new Uint8Array(await f.arrayBuffer());
+        const res = cliParsearRepositorioTicketsBuffer(buf, XLSX);
+        if (!res.mapeos.length) {
+          const det = res.invalidas.length ? ` (${res.invalidas.length} fila(s) inválidas: ${res.invalidas[0].motivo})` : "";
+          throw new Error(`No se encontraron filas válidas en el archivo.${det}`);
+        }
+        repoMapeos = res.mapeos;
+        repoNombreArchivo = f.name;
+        guardarRepoStorage();
+        const avisos = [];
+        if (res.invalidas.length) avisos.push(`${res.invalidas.length} fila(s) ignoradas por datos inválidos`);
+        if (res.duplicados) avisos.push(`${res.duplicados} SmartOLT repetido(s) (se tomó la última fila)`);
+        renderRepoEstado({
+          ok: true,
+          texto: `Repositorio cargado: ${formatearMiles(repoMapeos.length)} mapeo(s) Ticket ↔ SmartOLT` + (avisos.length ? ` (${avisos.join(" · ")})` : "") + ".",
+        });
+      } catch (err) {
+        renderRepoEstado({ ok: false, texto: err.message });
+      }
+    });
+  }
+
+  const btnPlantillaRepo = el("cli_ticket_repo_plantilla");
+  if (btnPlantillaRepo) {
+    btnPlantillaRepo.addEventListener("click", () => {
+      if (typeof XLSX === "undefined") return;
+      const ws = XLSX.utils.aoa_to_sheet([
+        ["Ticket", "SmartOLT"],
+        ["123456", "SmartOLT_oltid_58_board_6_port_11_status_los_onus_list_2026-10-19_22_01_26.470019.csv"],
+      ]);
+      ws["!cols"] = [{ wch: 16 }, { wch: 74 }];
+      const addrT = XLSX.utils.encode_cell({ r: 1, c: 0 });
+      if (ws[addrT]) { ws[addrT].t = "s"; ws[addrT].z = "@"; }
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Tickets_SmartOLT");
+      XLSX.writeFile(wb, "plantilla_tickets_smartolt.xlsx");
+    });
+  }
+
+  const btnLimpiarRepo = el("cli_ticket_repo_limpiar");
+  if (btnLimpiarRepo) {
+    btnLimpiarRepo.addEventListener("click", () => {
+      repoMapeos = [];
+      repoNombreArchivo = "";
+      if (inpRepo) inpRepo.value = "";
+      guardarRepoStorage();
+      renderRepoEstado({ ok: true, texto: "Repositorio limpiado." });
+    });
+  }
+  cargarRepoStorage();
+
+  let ultimosGruposTickets = [];
+  function descargarExcelsPorTicket(identificados, ticketsSinCruce = []) {
+    const grupos = cliAgruparIdentificadosPorTicket(identificados);
+    ultimosGruposTickets = grupos;
+    grupos.forEach((g, idx) => {
+      setTimeout(() => {
+        cliExportarExcel(
+          g.filas,
+          "Usuarios identificados",
+          g.archivo,
+          ["Número de ticket", "Nro. de contrato", "Cédula", "Teléfono", "Teléfono oficina", "Serial ONU"]
+        );
+      }, idx * 280);
+    });
+    const sinUsuarios = ticketsSinCruce.filter((t) => t && !grupos.some((g) => g.ticket === t));
+    if (!grupos.length && !sinUsuarios.length) return "";
+    const botones = grupos.map((g, i) =>
+      `<button type="button" class="btn-secondary cli-descargar-ticket" data-idx="${i}">Descargar ${esc(g.archivo)} (${formatearMiles(g.total)} usuario${g.total === 1 ? "" : "s"})</button>`
+    ).join("");
+    const notaSin = sinUsuarios.length
+      ? `<p class="hint" style="margin:6px 0 0;">Ticket(s) sin usuarios identificados en el cruce: ${sinUsuarios.map(esc).join(", ")}.</p>`
+      : "";
+    return `<div class="cli-aviso-tickets" style="margin-top:12px;">
+      <h4>Archivos Excel generados por ticket (${grupos.length})</h4>
+      ${grupos.length ? `<p class="hint" style="margin:4px 0 8px;">Se inició la descarga automática de un archivo Excel por cada ticket identificado (nombrado con el número de ticket). También puedes descargarlos individualmente aquí:</p><div class="cli-descargas-tickets">${botones}</div>` : ""}
+      ${notaSin}
+    </div>`;
+  }
+
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest && ev.target.closest(".cli-descargar-ticket");
+    if (!btn) return;
+    const g = ultimosGruposTickets[Number(btn.dataset.idx)];
+    if (!g) return;
+    cliExportarExcel(
+      g.filas,
+      "Usuarios identificados",
+      g.archivo,
+      ["Número de ticket", "Nro. de contrato", "Cédula", "Teléfono", "Teléfono oficina", "Serial ONU"]
+    );
+  });
 
   function pedirTicketSmartolt({ nombre, onus, indice, total }) {
     return new Promise((resolve) => {
@@ -787,7 +1108,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
   const audAnalizar = async () => {
     const msg = el("cli_aud_msg_analisis");
     el("cli_aud_preview").classList.add("hidden"); el("cli_aud_resultado").innerHTML = ""; el("cli_aud_lote").innerHTML = "";
-    audLote = []; audAnalisis = null; audTicket = null;
+    audLote = []; audAnalisis = null; audTicket = null; audTicketOrigen = null; audIdentificadosAcum = [];
     const archivos = Array.from(el("cli_aud_archivo").files);
     if (!archivos.length) return showMsg(msg, "Elige primero el archivo CSV de SmartOLT.", false);
     if (archivos.length > 1) return audAnalizarVarios(archivos, msg);
@@ -798,8 +1119,18 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       if (!a.onus.length) throw new Error("El archivo no trae ninguna ONU legible.");
       const meta = cliParsearNombreSmartolt(f.name);
       if (!meta) throw new Error("El nombre del archivo no tiene el formato de SmartOLT (SmartOLT_oltid_…_onus_list_AAAA-MM-DD_HH_MM_SS…). No se puede saber la hora de la auditoría.");
-      const tkt = await pedirTicketSmartolt({ nombre: f.name, onus: a.onus, indice: 1, total: 1 });
-      audAnalisis = a; audNombre = f.name; audMeta = meta; audTicket = tkt.ticket;
+      const matchRepo = cliBuscarTicketEnRepositorio(f.name, repoMapeos);
+      let ticketElegido = null;
+      if (matchRepo) {
+        ticketElegido = matchRepo.ticket;
+        audTicketOrigen = "repositorio";
+        if (window.cliTicketsSesion) window.cliTicketsSesion.add(ticketElegido);
+      } else {
+        const tkt = await pedirTicketSmartolt({ nombre: f.name, onus: a.onus, indice: 1, total: 1 });
+        ticketElegido = tkt.ticket;
+        audTicketOrigen = ticketElegido ? "manual" : null;
+      }
+      audAnalisis = a; audNombre = f.name; audMeta = meta; audTicket = ticketElegido;
       const olts = Object.entries(a.olts).sort((x, y) => y[1] - x[1]);
       el("cli_aud_olt").textContent = olts.map(([o, n]) => `${o} (${n})`).join(", ");
       const nCientS = a.onus.filter((x) => cliSerialEsCientifico(x.sn)).length;
@@ -808,10 +1139,14 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       el("cli_aud_onus").textContent = `${a.onus.length}${a.malformadas.length ? " (+" + a.malformadas.length + " filas mal formadas descartadas)" : ""}`;
       el("cli_aud_estados").textContent = Object.entries(a.estados).map(([k, v]) => `${k}: ${v}`).join(" · ");
       el("cli_aud_utc").textContent = fmt(meta.utc) + " (UTC)";
-      el("cli_aud_ticket").textContent = audTicket || "Sin ticket";
+      el("cli_aud_ticket").textContent = audTicket
+        ? `${audTicket}${audTicketOrigen === "repositorio" ? " (del repositorio Excel)" : ""}`
+        : "Sin ticket";
       el("cli_aud_fecha").value = meta.local.slice(0, 16);
       el("cli_aud_preview").classList.remove("hidden");
-      showMsg(msg, "Archivo analizado. Confirma la hora de la auditoría (hora de Caracas) y carga.", true);
+      showMsg(msg, audTicketOrigen === "repositorio"
+        ? `Archivo analizado. Ticket ${audTicket} asignado automáticamente desde el repositorio Excel. Confirma la carga.`
+        : "Archivo analizado. Confirma la hora de la auditoría (hora de Caracas) y carga.", true);
     } catch (err) { showMsg(msg, err.message, false); }
   };
 
@@ -829,7 +1164,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
         const meta = cliParsearNombreSmartolt(f.name);
         if (!meta) throw new Error("el nombre no tiene el formato de SmartOLT");
         const olt = Object.entries(a.olts).sort((x, y) => y[1] - x[1])[0][0];
-        items.push({ nombre: f.name, a, meta, olt, ticket: null });
+        items.push({ nombre: f.name, a, meta, olt, ticket: null, ticketOrigen: null });
       } catch (err) { problemas.push(`${f.name}: ${err.message}`); }
     }
     if (!items.length) return showMsg(msg, "Ninguno de los archivos se pudo leer. " + problemas.slice(0, 5).join(" · "), false);
@@ -841,9 +1176,24 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
     } catch (e) {}
     if (!items.length) { audLote = []; return showMsg(msg, `Los ${yaCargados} archivos ya estaban cargados: no queda nada por subir.`, true); }
     items.sort((x, y) => String(x.meta.utc).localeCompare(String(y.meta.utc)));
-    for (let i = 0; i < items.length; i++) {
-      const tkt = await pedirTicketSmartolt({ nombre: items[i].nombre, onus: items[i].a.onus, indice: i + 1, total: items.length });
-      items[i].ticket = tkt.ticket;
+    let autoMapeados = 0;
+    const pendientesManual = [];
+    for (const it of items) {
+      const matchRepo = cliBuscarTicketEnRepositorio(it.nombre, repoMapeos);
+      if (matchRepo) {
+        it.ticket = matchRepo.ticket;
+        it.ticketOrigen = "repositorio";
+        autoMapeados++;
+        if (window.cliTicketsSesion) window.cliTicketsSesion.add(it.ticket);
+      } else {
+        pendientesManual.push(it);
+      }
+    }
+    for (let i = 0; i < pendientesManual.length; i++) {
+      const it = pendientesManual[i];
+      const tkt = await pedirTicketSmartolt({ nombre: it.nombre, onus: it.a.onus, indice: i + 1, total: pendientesManual.length });
+      it.ticket = tkt.ticket;
+      it.ticketOrigen = tkt.ticket ? "manual" : null;
     }
     audLote = items;
     const totalOnus = items.reduce((t, x) => t + x.a.onus.length, 0);
@@ -856,12 +1206,12 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
     el("cli_aud_utc").textContent = `${fmt(items[0].meta.utc)} a ${fmt(items[items.length - 1].meta.utc)} (UTC)`;
     el("cli_aud_ticket").textContent = [...new Set(items.map((x) => x.ticket || "Sin ticket"))].join(", ");
     el("cli_aud_fecha").closest(".field").classList.add("hidden");
-    el("cli_aud_lote").innerHTML = `<p class="hint">Se cargarán uno por uno, del más antiguo al más reciente, con la hora de Caracas que trae el nombre de cada archivo, en tandas de ${TANDA_AUD} archivos: al terminar cada tanda pulsas «Confirmar y cargar» otra vez.</p>` +
-      `<table class="rows-table"><thead><tr><th>Archivo / OLT</th><th>Ticket</th><th>ONUs</th><th>Hora (Caracas)</th></tr></thead><tbody>` +
-      items.map((x) => `<tr><td>${esc(x.olt)} <small>${esc(x.nombre.slice(0, 60))}</small></td><td>${x.ticket ? esc(x.ticket) : "Sin ticket"}</td><td>${x.a.onus.length}</td><td>${esc(fmt(x.meta.local))}</td></tr>`).join("") + `</tbody></table>` +
+    el("cli_aud_lote").innerHTML = `<p class="hint">Se cargarán uno por uno, del más antiguo al más reciente, con la hora de Caracas que trae el nombre de cada archivo, en tandas de ${TANDA_AUD} archivos: al terminar cada tanda pulsas «Confirmar y cargar» otra vez.${autoMapeados ? ` <strong>${autoMapeados} archivo(s) con ticket asignado desde el repositorio Excel.</strong>` : ""}</p>` +
+      `<div class="table-scroll"><table class="rows-table"><thead><tr><th>Archivo / OLT</th><th>Ticket</th><th>ONUs</th><th>Hora (Caracas)</th></tr></thead><tbody>` +
+      items.map((x) => `<tr><td>${esc(x.olt)} <small>${esc(x.nombre.slice(0, 60))}</small></td><td>${x.ticket ? esc(x.ticket) + (x.ticketOrigen === "repositorio" ? ' <span class="badge">Excel</span>' : "") : "Sin ticket"}</td><td>${x.a.onus.length}</td><td>${esc(fmt(x.meta.local))}</td></tr>`).join("") + `</tbody></table></div>` +
       (yaCargados ? `<p class="hint">Se saltan ${yaCargados} archivo(s) que ya estaban cargados.</p>` : "") + (problemas.length ? `<p class="msg error">No se incluyen ${problemas.length} archivo(s): ${problemas.slice(0, 8).map(esc).join(" · ")}${problemas.length > 8 ? " …" : ""}</p>` : "");
     el("cli_aud_preview").classList.remove("hidden");
-    showMsg(msg, `${items.length} archivos por cargar (${formatearMiles(totalOnus)} ONUs)${yaCargados ? `, ${yaCargados} ya estaban cargados` : ""}. Revisa y confirma la carga.`, true);
+    showMsg(msg, `${items.length} archivos por cargar (${formatearMiles(totalOnus)} ONUs)${autoMapeados ? `, ${autoMapeados} mapeado(s) desde Excel` : ""}${yaCargados ? `, ${yaCargados} ya estaban cargados` : ""}. Revisa y confirma la carga.`, true);
   }
   const pausa2 = () => new Promise((r) => setTimeout(r, 0));
   el("cli_aud_btn_analizar").addEventListener("click", audAnalizar); window.cliAnalizarAuditoria = audAnalizar;
@@ -940,6 +1290,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
   const audCargarVarios = async () => {
     const msg = el("cli_aud_msg_carga"), btn = el("cli_aud_btn_cargar");
     const todos = audLote.slice(), lote = todos.slice(0, TANDA_AUD), acepta = { ok: false }, filas = [];
+    const ticketsEnLote = new Set();
     let hechas = 0, detenido = null;
     btn.disabled = true;
     try {
@@ -951,6 +1302,8 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
         catch (err) { detenido = `Se detuvo en el archivo ${i + 1} de ${todos.length} (${it.olt}): ${err.message}`; break; }
         if (!r) { detenido = `Cargas canceladas desde el archivo ${i + 1} de ${lote.length}.`; break; }
         hechas++;
+        if (it.ticket) ticketsEnLote.add(String(it.ticket));
+        if (Array.isArray(r.fin.identificados)) audIdentificadosAcum.push(...r.fin.identificados);
         filas.push(`<tr><td>${esc(it.olt)}</td><td>${it.ticket ? esc(it.ticket) : "—"}</td><td>${r.fin.resumen.total}</td><td>${r.fin.resumen.cruzadas}</td><td>${esc(fmt(r.fin.auditoria.fecha_local))}</td><td>${formatearMiles(r.lecturas)}</td></tr>`);
         audLote = todos.slice(i + 1);
       }
@@ -971,6 +1324,9 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
         cliCargarUso();
         return false;
       }
+      const htmlDescargas = descargarExcelsPorTicket(audIdentificadosAcum, [...ticketsEnLote]);
+      if (htmlDescargas) el("cli_aud_resultado").innerHTML += htmlDescargas;
+      audIdentificadosAcum = [];
       el("cli_aud_preview").classList.add("hidden"); el("cli_aud_archivo").value = ""; audLote = [];
       showMsg(msg, `Listo: ${hechas} auditorías cargadas y cruzadas.`, true);
       return true;
@@ -992,7 +1348,9 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       const { fin, avisos } = r;
       showMsg(msg, `Auditoría cargada: ${fin.resumen.cruzadas} de ${fin.resumen.total} ONUs cruzadas.`, true);
       pintarResumen(fin.resumen, { olt, tarjeta: audMeta.tarjetaTxt, puerto: audMeta.puertoTxt, fecha_local: fin.auditoria.fecha_local, ticket: audTicket }, avisos);
-      el("cli_aud_preview").classList.add("hidden"); el("cli_aud_archivo").value = ""; audAnalisis = null; audTicket = null;
+      const htmlDescargas = descargarExcelsPorTicket(fin.identificados || [], audTicket ? [String(audTicket)] : []);
+      if (htmlDescargas) el("cli_aud_resultado").innerHTML += htmlDescargas;
+      el("cli_aud_preview").classList.add("hidden"); el("cli_aud_archivo").value = ""; audAnalisis = null; audTicket = null; audTicketOrigen = null;
       cargarAuditorias();
       if (window.coRefrescarOpciones) window.coRefrescarOpciones();
       if (window.igRefrescarOpciones) window.igRefrescarOpciones();

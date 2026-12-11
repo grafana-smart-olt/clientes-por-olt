@@ -1,6 +1,7 @@
 import { json, badRequest, requireRole } from "../../../_lib/helpers.js";
 import { ROLES_CLIENTES } from "../../../_lib/clientes.js";
 import { resumenAuditoria } from "../../../_lib/cruce.js";
+import { identificadosAuditoria } from "../../../_lib/informe2.js";
 
 // POST /api/clientes/auditoria/finalizar   Body: { auditoria_id }
 export async function onRequestPost({ request, env }) {
@@ -19,5 +20,9 @@ export async function onRequestPost({ request, env }) {
   }
   await env.DB.prepare("UPDATE auditorias SET total_onus = ? WHERE id = ?").bind(n, aud.id).run();
   try { await caches.default.delete(new Request("https://cache.internal/clientes-olt-opciones")); } catch (e) {}
-  return json({ ok: true, auditoria: { id: aud.id, olt: aud.olt_nombre, tarjeta: aud.tarjeta, puerto: aud.puerto, fecha_local: aud.fecha_auditoria_local }, resumen: await resumenAuditoria(env.DB, aud.id) });
+  const [resumen, identificados] = await Promise.all([
+    resumenAuditoria(env.DB, aud.id),
+    identificadosAuditoria(env.DB, aud.id),
+  ]);
+  return json({ ok: true, auditoria: { id: aud.id, olt: aud.olt_nombre, tarjeta: aud.tarjeta, puerto: aud.puerto, fecha_local: aud.fecha_auditoria_local }, resumen, identificados });
 }

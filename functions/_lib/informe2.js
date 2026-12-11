@@ -158,4 +158,51 @@ export async function oltsDeOficina(db, oficinaId, tickets = []) {
   const r = await nivelOlts(db, oficinaId, tickets);
   return r.olts.map((o) => o.canon);
 }
+
+export async function identificadosAuditoria(db, auditoriaId) {
+  const cat = await catalogo(db);
+  const rows = (await db.prepare(
+    `SELECT ao.ticket, ao.cli_nombre, ao.cli_tel_casa, ao.cli_tel_oficina, ao.cli_telefono,
+            ao.cli_ident_externo, ao.cli_cedula, ao.cli_sucursal, ao.cli_sector, ao.cli_estado_contrato,
+            ao.cuenta, ao.olt_nombre, ao.tarjeta, ao.puerto, ao.sn_norm, ao.status,
+            ao.metodo_cruce, ao.direccion_smartolt, ao.zona,
+            a.fecha_auditoria_local,
+            co.correo, co.estado_geo, co.municipio, co.direccion, co.ubicacion
+       FROM auditoria_onus ao
+       JOIN auditorias a ON a.id = ao.auditoria_id
+       LEFT JOIN clientes_olt co ON co.clave = COALESCE(NULLIF(ao.sn_norm, ''), 'C-' || ao.cuenta)
+      WHERE ao.auditoria_id = ? AND ao.cuenta IS NOT NULL
+      ORDER BY ao.id`
+  ).bind(Number(auditoriaId)).all()).results;
+
+  return rows.map((r) => {
+    const info = infoOlt(r.olt_nombre, cat);
+    const ubicSmart = [r.zona, r.direccion_smartolt].filter(Boolean).join(" — ");
+    return {
+      ticket: r.ticket ? String(r.ticket) : "",
+      nombre: r.cli_nombre || "",
+      telefono: r.cli_tel_casa || r.cli_telefono || "",
+      telefono_oficina: r.cli_tel_oficina || "",
+      correo: r.correo || "",
+      cuenta: String(r.cuenta ?? ""),
+      cedula: r.cli_ident_externo || r.cli_cedula || "",
+      sucursal: r.cli_sucursal || "",
+      estado: r.estado_geo || "",
+      oficina: info.oficina || "",
+      olt: info.codigo || String(r.olt_nombre || ""),
+      tarjeta: r.tarjeta ?? "",
+      puerto: r.puerto ?? "",
+      sector: r.cli_sector || "",
+      municipio: r.municipio || "",
+      direccion: r.direccion || r.direccion_smartolt || "",
+      ubicacion: r.ubicacion || ubicSmart || "",
+      estatus_grafana: r.cli_estado_contrato || "",
+      estatus_olt: r.status || "",
+      serial: r.sn_norm || "",
+      metodo_cruce: r.metodo_cruce || "",
+      ultima_vez: r.fecha_auditoria_local || "",
+    };
+  });
+}
+
 export { canon as canonOlt, mapaEquivalencias, catalogo, infoOlt, variantes };
