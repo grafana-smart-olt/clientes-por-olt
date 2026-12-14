@@ -59,12 +59,10 @@ export async function buscarClientes(db, lista, opts = {}) {
   const ctx = opts.sucursales || { tablas: new Map(), vieja: true, sucursalesDe: () => [] };
   const migradas = [...ctx.tablas.keys()];
   const EXCL = migradas.length ? ` AND c.sucursal NOT IN (${migradas.map((m) => "'" + m.replace(/'/g, "''") + "'").join(",")})` : "";
-  const todasTablas = [...ctx.tablas.entries()];                       // [sucursal, tabla]
-  // Dónde buscar a cada ONU: tablas nuevas de su(s) sucursal(es) y/o la tabla vieja
+  // Dónde buscar a cada ONU: EXCLUSIVAMENTE en las sucursales asociadas a su OLT en Relación Sucursales - OLT.
   const dondeDe = lista.map((_, i) => {
     const sucs = opts.olts && opts.olts[i] ? ctx.sucursalesDe(opts.olts[i]) : [];
-    // vieja: true = toda la tabla vieja; lista = solo esas sucursales de la tabla vieja; false = no se usa
-    if (!sucs.length) return { tablas: opts.barrido ? todasTablas : [], vieja: ctx.vieja };           // OLT sin sucursal: antes se buscaba en toda la base
+    if (!sucs.length) return { tablas: [], vieja: false };
     const pend = sucs.filter((s) => !ctx.tablas.has(s));
     return { tablas: sucs.filter((s) => ctx.tablas.has(s)).map((s) => [s, ctx.tablas.get(s)]), vieja: ctx.vieja && pend.length ? pend : false };
   });
@@ -75,8 +73,16 @@ export async function buscarClientes(db, lista, opts = {}) {
   const sPorTabla = new Map(), sViejos = new Set();
   lista.forEach((k, i) => {
     if (!k.snNorm) return;
-    dondeDe[i].tablas.forEach(([, t]) => { if (!sPorTabla.has(t)) sPorTabla.set(t, new Set()); sPorTabla.get(t).add(k.snNorm); });
-    if (dondeDe[i].vieja) sViejos.add(k.snNorm);
+    if (!k.alcance) k.alcance = { serial_norm: { vieja: false, tablas: new Set() }, cuenta: { vieja: false, tablas: new Set() }, cedula_norm: { vieja: false, tablas: new Set() }, nombre_norm: { vieja: false, tablas: new Set() } };
+    dondeDe[i].tablas.forEach(([suc, t]) => {
+      if (!sPorTabla.has(t)) sPorTabla.set(t, new Set());
+      sPorTabla.get(t).add(k.snNorm);
+      k.alcance.serial_norm.tablas.add(suc);
+    });
+    if (dondeDe[i].vieja) {
+      sViejos.add(k.snNorm);
+      k.alcance.serial_norm.vieja = dondeDe[i].vieja === true ? true : new Set([...(k.alcance.serial_norm.vieja || []), ...dondeDe[i].vieja]);
+    }
   });
   const st1 = [], tipo1 = [];
   // Las tablas de sucursal no tienen índice por serial: se leen enteras. Con json_each todos los seriales van en UNA consulta (una sola lectura de la tabla por lote)
@@ -85,7 +91,7 @@ export async function buscarClientes(db, lista, opts = {}) {
   if (st1.length) contar(await db.batch(st1)).forEach((r, j) => meter("serial_norm", tipo1[j] ? nuevas(r.results) : r.results));
 
   // ---- Fase 2: las que no cruzaron por serial ----
-  const sinSerial = lista.map((k, i) => [k, i]).filter(([k]) => !(k.snNorm && unico(mapas.serial_norm.get(k.snNorm), true)));
+  const sinSerial = lista.map((k, i) => [k, i]).filter(([k]) => !(k.snNorm && unico(vale(k, "serial_norm", mapas.serial_norm.get(k.snNorm)), true)));
   const porTabla = new Map();     // tabla -> { cuenta:Set, scan:{ cedula_norm:Set, nombre_norm:Set } }
   const viejas = { cuenta: new Set(), cedula_norm: new Set(), nombre_norm: new Set() };
   const add = (col, v, k, donde) => {
@@ -165,7 +171,7 @@ const vale = (k, col, lista) => {
 };
 // Cascada para UNA ONU. Devuelve { cliente, metodo } o { cliente: null, metodo: null }.
 export function cruzarUna(k, mapas) {
-  let f = k.snNorm ? unico(mapas.serial_norm.get(k.snNorm), true) : null;
+  let f = k.snNorm ? unico(vale(k, "serial_norm", mapas.serial_norm.get(k.snNorm)), true) : null;
   if (f) return { cliente: f, metodo: "serial" };
   for (const c of k.contactC) { f = unico(vale(k, "cuenta", mapas.cuenta.get(c))); if (f) return { cliente: f, metodo: "contact" }; }
   return { cliente: null, metodo: null };

@@ -3,6 +3,7 @@ import { ROLES_CLIENTES, FECHA_BASE_OK } from "../../../_lib/clientes.js";
 import { horasEntre, leerParametro } from "../../../_lib/cruce.js";
 import { revisarCupo } from "../../../_lib/uso-d1.js";
 import { asegurarColumnaTicket } from "../../../_lib/schema-ticket.js";
+import { contextoSucursales, normSuc } from "../../../_lib/sucursal.js";
 
 // POST /api/clientes/auditoria/iniciar
 // Body: { archivo, olt_id_smartolt, olt_nombre, tarjeta, puerto, estado_filtro, fecha_auditoria_utc, fecha_auditoria_local, total_onus }
@@ -30,7 +31,13 @@ export async function onRequestPost({ request, env }) {
   ]);
   const bases = (await env.DB.prepare("SELECT sucursal, fecha_base FROM cargas_base WHERE estado = 'vigente' ORDER BY sucursal").all()).results;
   if (!bases.length) return badRequest("Todavía no hay ninguna base de clientes cargada (Paso 2). Sube primero la base de Grafana.");
-  const estadoBases = bases.map((g) => ({ sucursal: g.sucursal, fecha_base: g.fecha_base }));
+  const ctxSuc = await contextoSucursales(env.DB);
+  const oltsArchivo = Array.isArray(b.olts) && b.olts.length ? b.olts : [olt];
+  const sucsRelacionadas = new Set();
+  oltsArchivo.forEach((o) => ctxSuc.sucursalesDe(o).forEach((s) => sucsRelacionadas.add(normSuc(s))));
+  const estadoBases = bases
+    .filter((g) => sucsRelacionadas.has(normSuc(g.sucursal)))
+    .map((g) => ({ sucursal: g.sucursal, fecha_base: g.fecha_base }));
 
   const r = await env.DB.prepare(
     `INSERT INTO auditorias (archivo, olt_id_smartolt, olt_nombre, tarjeta, puerto, estado_filtro, fecha_auditoria_utc, fecha_auditoria_local, usuario, total_onus, ticket)

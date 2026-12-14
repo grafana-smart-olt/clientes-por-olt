@@ -160,8 +160,8 @@ let currentUser = null;
 let LOOKUPS = null;
 // Los datos de clientes son personales: solo administrador y supervisor (el servidor lo vuelve a validar en cada llamada).
 const TABS_POR_ROL = {
-  supervisor: ["informe_olt", "informe_general", "clientes"],
-  administrador: ["informe_olt", "informe_general", "clientes", "admin"],
+  supervisor: ["informe_olt", "informe_general", "clientes", "relacion_olt"],
+  administrador: ["informe_olt", "informe_general", "clientes", "relacion_olt", "admin"],
 };
 let grupoActual = "informes";
 function mostrarGrupo(g) {
@@ -195,7 +195,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     if (btn.dataset.tab === "informe_general" && window.igAbrir) window.igAbrir();
     if (btn.dataset.tab === "informe_olt" && window.coAbrir) window.coAbrir();
     if (btn.dataset.tab === "clientes" && window.cliCargarBases) { window.cliCargarBases(); if (window.cliCargarAuditorias) window.cliCargarAuditorias(); }
-  });
+    if (btn.dataset.tab === "relacion_olt" && window.relOltAbrir) window.relOltAbrir();});
 });
 
 async function loadLookups() {

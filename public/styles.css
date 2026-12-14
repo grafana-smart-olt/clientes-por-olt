@@ -1115,3 +1115,11 @@ input, select, textarea, .multi-cat summary, .multi-cat .multi-lista { font-fami
   cursor: pointer;
 }
 .btn-modal-si:hover { background: #d1d5db; }
+/* Relación Sucursales - OLT */
+.rel-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rel-chip-warn {
+  background: #fff; border: 1px solid #d97706; color: #92400e; border-radius: 14px;
+  padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.rel-chip-warn:hover { background: #fef3c7; }
+.rel-table td { vertical-align: middle; }

@@ -1,7 +1,7 @@
 import { json, badRequest, requireRole } from "../../../_lib/helpers.js";
 import { ROLES_CLIENTES, normSerial, normCedula } from "../../../_lib/clientes.js";
 import { claves, buscarClientes, cruzarUna, clasificar, normFechaCambio, basesDesactualizadas } from "../../../_lib/cruce.js";
-import { contextoSucursales } from "../../../_lib/sucursal.js";
+import { contextoSucursales, normSuc } from "../../../_lib/sucursal.js";
 import { registrarUso, escrituras, lecturas, lecturasHoy, LECT_SUAVE, revisarCupo } from "../../../_lib/uso-d1.js";
 import { registrarMapa } from "../../../_lib/mapa-clientes.js";
 import { asegurarColumnaTicket } from "../../../_lib/schema-ticket.js";
@@ -47,11 +47,17 @@ export async function onRequestPost({ request, env }) {
     rs.forEach((r) => r.results.forEach((x) => yaCruzados.set(x.clave, x)));
   }
 
-  // 2) Solo las ONUs nuevas (que NO están en clientes_olt) se buscan en cb_<sucursal>
+  // 2) Validar que el registro previo de clientes_olt corresponda a una sucursal permitida para la OLT del archivo.
+  // Si no coincide o es una ONU nueva, se busca exclusivamente en las tablas de las sucursales de esa OLT.
+  const ctxSucursales = await contextoSucursales(env.DB);
   const pendientesIdx = [];
   onus.forEach((o, i) => {
     const sn = normSerial(o.sn);
-    if (!sn || !yaCruzados.has(sn)) pendientesIdx.push(i);
+    const oltFila = (t(o.olt, 80) || aud.olt_nombre).toUpperCase();
+    const sucsOlt = new Set(ctxSucursales.sucursalesDe(oltFila).map((s) => normSuc(s)));
+    const previo = sn ? yaCruzados.get(sn) : null;
+    const sucursalValida = previo && sucsOlt.size > 0 && sucsOlt.has(normSuc(previo.sucursal));
+    if (!sucursalValida) pendientesIdx.push(i);
   });
 
   let mapas = { lecturas: 0, sin_barrido: false };
@@ -62,7 +68,7 @@ export async function onRequestPost({ request, env }) {
     const leidasHoy = await lecturasHoy(env.DB);
     mapas = await buscarClientes(env.DB, listaPend, {
       barrido: leidasHoy < LECT_SUAVE,
-      sucursales: await contextoSucursales(env.DB),
+      sucursales: ctxSucursales,
       olts: pendientesIdx.map((i) => t(onus[i].olt, 80) || aud.olt_nombre),
     });
     leidasTotal += mapas.lecturas || 0;

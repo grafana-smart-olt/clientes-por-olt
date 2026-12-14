@@ -800,7 +800,40 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const fmt = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : (iso || ""); };
   const NOMBRE_METODO = { serial: "serial (SN)", contact: "Contact = cuenta", cuenta_en_name: "cuenta en Name", cedula_en_name: "cédula en Name", nombre: "nombre exacto único" };
-function guardarRepoStorage() {
+  async function cliVerificarRelacionOlts(listaOlts) {
+    const res = { texto: "—", advertencias: [] };
+    try {
+      const data = await apiGet("/clientes/relacion-olt");
+      const mapaOlts = new Map((data.olts_detectadas || []).map((o) => [String(o.olt || "").toUpperCase(), o]));
+      const mapaSucs = new Map((data.sucursales || []).map((s) => [String(s.sucursal || "").toUpperCase(), s]));
+      const norm = (v) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+      const sucsByNorm = new Map((data.sucursales || []).map((s) => [norm(s.sucursal), s]));
+      const sucsDetectadas = new Set();
+
+      for (const raw of listaOlts) {
+        const olt = String(raw || "").trim().toUpperCase();
+        if (!olt) continue;
+        const info = mapaOlts.get(olt);
+        const sucs = info && info.sucursales ? info.sucursales : [];
+        if (!sucs.length) {
+          res.advertencias.push(`La OLT ${olt} no tiene sucursal asignada en Administración › Relación Sucursales - OLT (sus ONUs no se cruzarán).`);
+        } else {
+          sucs.forEach((s) => {
+            sucsDetectadas.add(s);
+            const infoSuc = mapaSucs.get(s.toUpperCase()) || sucsByNorm.get(norm(s));
+            if (!infoSuc || !infoSuc.tiene_base) {
+              res.advertencias.push(`La sucursal "${s}" (asignada a ${olt}) todavía no tiene base de Grafana cargada.`);
+            }
+          });
+        }
+      }
+      res.texto = sucsDetectadas.size ? [...sucsDetectadas].join(", ") : "Sin sucursal asignada";
+    } catch (e) {
+      res.texto = "No se pudo consultar la relación";
+    }
+    return res;
+  }
+  function guardarRepoStorage() {
     try {
       if (!repoMapeos.length) localStorage.removeItem(REPO_STORAGE_KEY);
       else localStorage.setItem(REPO_STORAGE_KEY, JSON.stringify({ archivo: repoNombreArchivo, mapeos: repoMapeos }));
@@ -1133,8 +1166,11 @@ function guardarRepoStorage() {
       audAnalisis = a; audNombre = f.name; audMeta = meta; audTicket = ticketElegido;
       const olts = Object.entries(a.olts).sort((x, y) => y[1] - x[1]);
       el("cli_aud_olt").textContent = olts.map(([o, n]) => `${o} (${n})`).join(", ");
+      const relInfo = await cliVerificarRelacionOlts(olts.map(([o]) => o));
+      if (el("cli_aud_sucursales")) el("cli_aud_sucursales").textContent = relInfo.texto;
       const nCientS = a.onus.filter((x) => cliSerialEsCientifico(x.sn)).length;
-      el("cli_aud_aviso_olt").textContent = (olts.length > 1 ? "Ojo: el archivo trae más de una OLT. " : "") + (nCientS ? `Ojo: ${nCientS} serial(es) venían en notación científica; se convirtieron a número completo, pero si Excel los redondeó pueden estar incompletos.` : "");
+      const avisosRel = relInfo.advertencias.length ? " " + relInfo.advertencias.join(" ") : "";
+      el("cli_aud_aviso_olt").textContent = (olts.length > 1 ? "Ojo: el archivo trae más de una OLT. " : "") + (nCientS ? `Ojo: ${nCientS} serial(es) venían en notación científica; se convirtieron a número completo, pero si Excel los redondeó pueden estar incompletos.` : "") + avisosRel;
       el("cli_aud_filtro").textContent = `${meta.tarjetaTxt ? (meta.tarjetaTxt.includes(",") ? "tarjetas " : "tarjeta ") + meta.tarjetaTxt.replace(/,/g, ", ") : "toda la OLT"}${meta.puertoTxt ? (meta.puertoTxt.includes(",") ? ", puertos " : ", puerto ") + meta.puertoTxt.replace(/,/g, ", ") : ""}${meta.estado ? ", estado " + meta.estado : ""}`;
       el("cli_aud_onus").textContent = `${a.onus.length}${a.malformadas.length ? " (+" + a.malformadas.length + " filas mal formadas descartadas)" : ""}`;
       el("cli_aud_estados").textContent = Object.entries(a.estados).map(([k, v]) => `${k}: ${v}`).join(" · ");
@@ -1144,9 +1180,13 @@ function guardarRepoStorage() {
         : "Sin ticket";
       el("cli_aud_fecha").value = meta.local.slice(0, 16);
       el("cli_aud_preview").classList.remove("hidden");
-      showMsg(msg, audTicketOrigen === "repositorio"
-        ? `Archivo analizado. Ticket ${audTicket} asignado automáticamente desde el repositorio Excel. Confirma la carga.`
-        : "Archivo analizado. Confirma la hora de la auditoría (hora de Caracas) y carga.", true);
+      if (relInfo.advertencias.length) {
+        showMsg(msg, relInfo.advertencias.join(" "), false);
+      } else {
+        showMsg(msg, audTicketOrigen === "repositorio"
+          ? `Archivo analizado. Ticket ${audTicket} asignado automáticamente desde el repositorio Excel. Confirma la carga.`
+          : "Archivo analizado. Confirma la hora de la auditoría (hora de Caracas) y carga.", true);
+      }
     } catch (err) { showMsg(msg, err.message, false); }
   };
 
@@ -1250,7 +1290,7 @@ function guardarRepoStorage() {
     let audId = null;
     try {
       const ini = await apiSend("/clientes/auditoria/iniciar", "POST", {
-        archivo: it.nombre, olt_id_smartolt: it.meta.oltid, olt_nombre: it.olt, tarjeta: it.meta.tarjeta, puerto: it.meta.puerto,
+        archivo: it.nombre, olt_id_smartolt: it.meta.oltid, olt_nombre: it.olt, olts: Object.keys(it.a.olts || {}), tarjeta: it.meta.tarjeta, puerto: it.meta.puerto,
         estado_filtro: it.meta.estado, fecha_auditoria_utc: it.meta.utc, fecha_auditoria_local: hora.length === 16 ? hora + ":00" : hora, total_onus: it.a.onus.length,
         ticket: it.ticket || null,
       });

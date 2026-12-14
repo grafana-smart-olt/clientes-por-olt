@@ -88,6 +88,7 @@
     <button class="tab-btn hidden" data-tab="informe_olt" data-grupo="informes" id="nav_informe_olt">Clientes por OLT</button>
     <button class="tab-btn hidden" data-tab="informe_general" data-grupo="informes" id="nav_informe_general">Reporte General de Clientes</button>
     <button class="tab-btn hidden" data-tab="clientes" data-grupo="administracion" id="nav_clientes">Repositorio de clientes</button>
+    <button class="tab-btn hidden" data-tab="relacion_olt" data-grupo="administracion" id="nav_relacion_olt">Relación Sucursales - OLT</button>
     <button class="tab-btn hidden" data-tab="admin" data-grupo="administracion" id="nav_admin">Usuarios</button>
   </nav>
 
@@ -149,7 +150,7 @@
       <div class="field">
         <label>Archivo(s) de SmartOLT (.csv, "ONUs list") — puedes elegir varios a la vez</label>
         <input type="file" id="cli_aud_archivo" accept=".csv,.txt" multiple />
-        <small>Separado por <code>;</code>. La hora del nombre del archivo viene en UTC y se muestra convertida a hora de Caracas para que la confirmes. Cada ONU se cruza con la base de todas las sucursales cargadas.</small>
+        <small>Separado por <code>;</code>. La hora del nombre del archivo viene en UTC y se muestra convertida a hora de Caracas para que la confirmes. Cada ONU se cruza únicamente con la sucursal que aplica a su OLT según <strong>Relación Sucursales - OLT</strong>.</small>
       </div>
       <div class="field cli-repo-card">
         <label for="cli_ticket_repo_archivo">Repositorio de Tickets y SmartOLT (.xlsx, .xls, .csv)</label>
@@ -202,6 +203,7 @@
       <div class="kv" style="margin: 12px 0;">
         <div><span>OLT:</span> <strong id="cli_aud_olt"></strong> <small id="cli_aud_aviso_olt"></small></div>
         <div><span>Alcance del exporte:</span> <strong id="cli_aud_filtro"></strong></div>
+        <div><span>Sucursal(es) por Relación OLT:</span> <strong id="cli_aud_sucursales"></strong></div>
         <div><span>ONUs leídas:</span> <strong id="cli_aud_onus"></strong></div>
         <div><span>Por estado:</span> <strong id="cli_aud_estados"></strong></div>
         <div><span>Hora en el nombre del archivo:</span> <strong id="cli_aud_utc"></strong></div>
@@ -269,7 +271,56 @@
 
     </div>
   </section>
+<section id="tab-relacion_olt" class="tab-panel">
+    <h2>Relación Sucursales - OLT</h2>
+    <p class="hint">Asocia cada OLT a la sucursal (o sucursales) de Grafana que le corresponde. Al subir archivos de SmartOLT, el cruce buscará el Serial ONU y el Número de contrato únicamente en la(s) sucursal(es) asignada(s) a la OLT detectada en el archivo.</p>
 
+    <div id="rel_sin_sucursal" class="hidden"></div>
+
+    <div class="ticket-card">
+      <h3>Agregar OLT a una sucursal</h3>
+      <div class="grid-3">
+        <div class="field">
+          <label for="rel_sucursal_sel">Sucursal detectada en la aplicación</label>
+          <select id="rel_sucursal_sel"></select>
+        </div>
+        <div class="field hidden" id="rel_sucursal_manual_wrap">
+          <label for="rel_sucursal_manual">Nombre de la sucursal</label>
+          <input id="rel_sucursal_manual" list="rel_sucursales_dl" placeholder="Ej. Caracas" />
+        </div>
+        <div class="field">
+          <label for="rel_olt_input">Código OLT</label>
+          <input id="rel_olt_input" list="rel_olts_dl" placeholder="Ej. ACS-OL-ZT-AC-001" style="text-transform:uppercase;" />
+        </div>
+        <div class="field field-btn">
+          <button id="rel_btn_agregar" class="btn-primary" type="button" style="margin-top:0;">+ Agregar OLT</button>
+        </div>
+      </div>
+      <datalist id="rel_sucursales_dl"></datalist>
+      <datalist id="rel_olts_dl"></datalist>
+    </div>
+
+    <div class="ticket-card">
+      <h3>Importar / Exportar relación (Excel o CSV)</h3>
+      <p class="hint">Puedes subir un archivo Excel/CSV con las columnas <strong>Sucursal</strong> y <strong>codigoOLT</strong> (o <strong>OLT</strong>) para cargar múltiples asociaciones a la vez.</p>
+      <div class="search-row" style="flex-wrap:wrap; align-items:center;">
+        <input type="file" id="rel_archivo_import" accept=".xlsx,.xls,.csv" style="max-width:360px;" />
+        <button id="rel_btn_importar" class="btn-secondary" type="button">Importar Excel / CSV</button>
+        <button id="rel_btn_exportar" class="btn-secondary" type="button">Exportar relación actual (Excel)</button>
+      </div>
+    </div>
+
+    <div id="rel_msg" class="msg"></div>
+
+    <div class="search-row" style="margin: 12px 0; align-items:center; flex-wrap:wrap;">
+      <input id="rel_buscar" placeholder="Buscar por sucursal o código OLT..." style="max-width:360px;" />
+      <label class="chk" style="display:inline-flex; align-items:center; gap:6px; font-size:13px;">
+        <input type="checkbox" id="rel_solo_sin_olt" style="width:auto;" /> Solo sucursales sin OLTs asignadas
+      </label>
+    </div>
+
+    <div id="rel_tabla"></div>
+  </section>
   </main>
   </div>
 
@@ -277,5 +328,6 @@
 <script src="/vendor/tabulator.min.js"></script>
 <script src="app.js"></script>
 <script src="clientes.js"></script>
+<script src="relacion-olt.js"></script>
 </body>
 </html>

@@ -32,25 +32,43 @@ export async function tablaDe(db, sucursal) {
   return r ? r.tabla : null;
 }
 
-// { sucursalesDe(olt) -> nombres de sucursal de la OLT (tal como están en las cargas), tablas: Map(sucursal -> tabla ya cargada), vieja: ¿existe clientes_base?, vigentes, sinBase }
+// { sucursalesDe(olt) -> nombres de sucursal de la OLT con base cargada, sucursalesConfiguradasDe(olt), tieneRelacion(olt), tablas: Map(sucursal -> tabla ya cargada), vieja: ¿existe clientes_base?, vigentes, sinBase }
 export async function contextoSucursales(db) {
   const eq = await mapaEquivalencias(db);
   const vigentes = (await db.prepare("SELECT sucursal, COALESCE(total_acum, activos, 0) AS total FROM cargas_base WHERE estado = 'vigente' ORDER BY sucursal").all()).results;
-  const real = new Map(vigentes.map((v) => [normSuc(v.sucursal), v.sucursal]));
-  const porOlt = new Map(), sinBase = new Set();
+  const tablas = new Map();
+  try { (await db.prepare("SELECT sucursal, tabla FROM sucursal_tablas WHERE listo = 1").all()).results.forEach((r) => { if (TABLA_OK.test(r.tabla)) tablas.set(r.sucursal, r.tabla); }); } catch (e) { /* falta la 047 */ }
+
+  const real = new Map();
+  for (const s of tablas.keys()) real.set(normSuc(s), s);
+  for (const v of vigentes) real.set(normSuc(v.sucursal), v.sucursal);
+
+  const porOlt = new Map(), configuradasPorOlt = new Map(), sinBase = new Set();
   try {
     for (const r of (await db.prepare("SELECT olt, sucursal FROM olt_sucursal").all()).results) {
-      const c = canon(r.olt, eq) || String(r.olt).toUpperCase();
+      const oltLimpia = String(r.olt || "").trim().toUpperCase();
+      const c = canon(oltLimpia, eq) || oltLimpia;
+      if (!c) continue;
+      if (!configuradasPorOlt.has(c)) configuradasPorOlt.set(c, new Set());
+      configuradasPorOlt.get(c).add(String(r.sucursal || "").trim());
+
       const nom = real.get(normSuc(r.sucursal));
       if (!nom) { sinBase.add(r.sucursal); continue; }
       if (!porOlt.has(c)) porOlt.set(c, new Set());
       porOlt.get(c).add(nom);
     }
   } catch (e) { /* falta la migración 045 */ }
-  const tablas = new Map();
-  try { (await db.prepare("SELECT sucursal, tabla FROM sucursal_tablas WHERE listo = 1").all()).results.forEach((r) => { if (TABLA_OK.test(r.tabla)) tablas.set(r.sucursal, r.tabla); }); } catch (e) { /* falta la 047 */ }
+
   let vieja = true;
   try { vieja = !!(await db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'clientes_base'").first()); } catch (e) { /* nada */ }
-  return { vigentes, tablas, vieja, sinBase: [...sinBase],
-    sucursalesDe: (olt) => [...(porOlt.get(canon(olt, eq) || String(olt || "").trim().toUpperCase()) || [])] };
+  const claveOlt = (olt) => { const s = String(olt || "").trim().toUpperCase(); return canon(s, eq) || s; };
+  return {
+    vigentes,
+    tablas,
+    vieja,
+    sinBase: [...sinBase],
+    sucursalesDe: (olt) => [...(porOlt.get(claveOlt(olt)) || [])],
+    sucursalesConfiguradasDe: (olt) => [...(configuradasPorOlt.get(claveOlt(olt)) || [])],
+    tieneRelacion: (olt) => configuradasPorOlt.has(claveOlt(olt)),
+  };
 }
