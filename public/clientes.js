@@ -791,7 +791,7 @@ function cliExportarExcel(datos, hoja, archivo, camposTexto = ["Nro. de contrato
 
 // ---------------- Auditoría SmartOLT (UI) ----------------
 if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo")) {
-  const LOTE_AUD = 100;
+  const LOTE_AUD = 800;
   const REPO_STORAGE_KEY = "cli_ticket_smartolt_repo_v1";
   let audAnalisis = null, audNombre = "", audMeta = null, audTicket = null, audTicketOrigen = null, audLote = [];
   let audIdentificadosAcum = [];
@@ -1189,7 +1189,6 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       }
     } catch (err) { showMsg(msg, err.message, false); }
   };
-
   async function audAnalizarVarios(archivos, msg) {
     const vistos = new Set(), items = [], problemas = [];
     for (let i = 0; i < archivos.length; i++) {
@@ -1237,9 +1236,12 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
     }
     audLote = items;
     const totalOnus = items.reduce((t, x) => t + x.a.onus.length, 0);
-    const olts = new Set(items.map((x) => x.olt));
+    const olts = new Set();
+    items.forEach((x) => Object.keys(x.a.olts || {}).forEach((o) => olts.add(o)));
+    const relLote = await cliVerificarRelacionOlts([...olts]);
     const estados = {}; items.forEach((x) => Object.entries(x.a.estados).forEach(([k, v]) => { estados[k] = (estados[k] || 0) + v; }));
     el("cli_aud_olt").textContent = `${olts.size} OLT distinta(s)`; el("cli_aud_aviso_olt").textContent = "";
+    if (el("cli_aud_sucursales")) el("cli_aud_sucursales").textContent = relLote.texto;
     el("cli_aud_filtro").textContent = `${items.length} archivos`;
     el("cli_aud_onus").textContent = formatearMiles(totalOnus);
     el("cli_aud_estados").textContent = Object.entries(estados).map(([k, v]) => `${k}: ${formatearMiles(v)}`).join(" · ");
@@ -1247,6 +1249,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
     el("cli_aud_ticket").textContent = [...new Set(items.map((x) => x.ticket || "Sin ticket"))].join(", ");
     el("cli_aud_fecha").closest(".field").classList.add("hidden");
     el("cli_aud_lote").innerHTML = `<p class="hint">Se cargarán uno por uno, del más antiguo al más reciente, con la hora de Caracas que trae el nombre de cada archivo, en tandas de ${TANDA_AUD} archivos: al terminar cada tanda pulsas «Confirmar y cargar» otra vez.${autoMapeados ? ` <strong>${autoMapeados} archivo(s) con ticket asignado desde el repositorio Excel.</strong>` : ""}</p>` +
+      (relLote.advertencias.length ? `<p class="msg error">${relLote.advertencias.map(esc).join(" · ")}</p>` : "") +
       `<div class="table-scroll"><table class="rows-table"><thead><tr><th>Archivo / OLT</th><th>Ticket</th><th>ONUs</th><th>Hora (Caracas)</th></tr></thead><tbody>` +
       items.map((x) => `<tr><td>${esc(x.olt)} <small>${esc(x.nombre.slice(0, 60))}</small></td><td>${x.ticket ? esc(x.ticket) + (x.ticketOrigen === "repositorio" ? ' <span class="badge">Excel</span>' : "") : "Sin ticket"}</td><td>${x.a.onus.length}</td><td>${esc(fmt(x.meta.local))}</td></tr>`).join("") + `</tbody></table></div>` +
       (yaCargados ? `<p class="hint">Se saltan ${yaCargados} archivo(s) que ya estaban cargados.</p>` : "") + (problemas.length ? `<p class="msg error">No se incluyen ${problemas.length} archivo(s): ${problemas.slice(0, 8).map(esc).join(" · ")}${problemas.length > 8 ? " …" : ""}</p>` : "");

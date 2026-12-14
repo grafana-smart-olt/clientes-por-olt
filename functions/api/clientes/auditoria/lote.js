@@ -6,7 +6,7 @@ import { registrarUso, escrituras, lecturas, lecturasHoy, LECT_SUAVE, revisarCup
 import { registrarMapa } from "../../../_lib/mapa-clientes.js";
 import { asegurarColumnaTicket } from "../../../_lib/schema-ticket.js";
 
-const MAX_LOTE = 100;
+const MAX_LOTE = 800;
 const t = (v, n = 200) => { const s = String(v ?? "").trim(); return s ? s.slice(0, n) : null; };
 const ent = (v) => { const m = /^\s*(\d+)\s*$/.exec(String(v ?? "")); return m ? Number(m[1]) : null; };
 
@@ -100,7 +100,10 @@ export async function onRequestPost({ request, env }) {
       c ? c.estado_contrato : null, c ? c.sucursal : null, c ? c.telefono_casa || null : null, c ? c.telefono_oficina || null : null, c ? c.cedula || null : null,
       ticket);
   });
-  const esc1 = escrituras(await env.DB.batch(stmts));
+  let esc1 = 0;
+  for (let i = 0; i < stmts.length; i += 100) {
+    esc1 += escrituras(await env.DB.batch(stmts.slice(i, i + 100)));
+  }
   const mp = await registrarMapa(env.DB, onus.map((o, i) => ({
     sn_norm: normSerial(o.sn) || null, cliente: cruces[i].c, olt: (t(o.olt, 80) || aud.olt_nombre).toUpperCase(), tarjeta: ent(o.board), puerto: ent(o.port),
     onu_num: t(o.onu, 20), status: t(o.status, 30), visto: aud.fecha_auditoria_local, ticket,

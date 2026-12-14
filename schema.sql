@@ -187,8 +187,6 @@ CREATE TABLE IF NOT EXISTS cola_grafana (
 CREATE INDEX IF NOT EXISTS idx_cargas_sucursal ON cargas_base(sucursal, estado);
 CREATE INDEX IF NOT EXISTS idx_aud_olt ON auditorias(olt_nombre, tarjeta, puerto, fecha_auditoria_local);
 CREATE INDEX IF NOT EXISTS idx_ao_aud    ON auditoria_onus(auditoria_id);
-CREATE INDEX IF NOT EXISTS idx_ao_puerto ON auditoria_onus(olt_nombre, tarjeta, puerto);
-CREATE INDEX IF NOT EXISTS idx_ao_cuenta ON auditoria_onus(cuenta);
 CREATE INDEX IF NOT EXISTS idx_colt_olt ON clientes_olt (olt, tarjeta, puerto);
 CREATE INDEX IF NOT EXISTS idx_colt_ticket ON clientes_olt (ticket);
 CREATE INDEX IF NOT EXISTS idx_aud_ticket ON auditorias (ticket);

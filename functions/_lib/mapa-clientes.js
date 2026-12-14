@@ -7,6 +7,7 @@ const SQL_REEMPLAZAR =
   `INSERT OR REPLACE INTO clientes_olt (clave, sn_norm, cuenta, olt, tarjeta, puerto, onu_num, estado_onu, visto, nombre, telefono_casa, telefono_oficina, correo, sector, direccion,
      municipio, parroquia, estado_contrato, sucursal, cedula, estado_geo, ubicacion, ticket) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 const SQL_ESTADO = "UPDATE clientes_olt SET estado_onu = ?, visto = ?, ubicacion = COALESCE(?, ubicacion), ticket = ? WHERE clave = ?";
+const SQL_ESTADO_SIN_TKT = "UPDATE clientes_olt SET estado_onu = ?, visto = ?, ubicacion = COALESCE(?, ubicacion) WHERE clave = ?";
 const SQL_CONTEO = "INSERT INTO olt_conteo (olt, n) VALUES (?, ?) ON CONFLICT(olt) DO UPDATE SET n = n + excluded.n";
 
 const fila = (clave, it, c, olt, tar, pue, ubic, ticket) => [
@@ -49,7 +50,10 @@ export async function registrarMapa(db, items) {
         const cambioTicket = ticket !== (p.ticket || null);
         if (!cambioEstado && !nuevaFecha && !faltaDatos && !cambioTicket) continue;
         if (faltaDatos) { actualizados++; stmts.push(db.prepare(SQL_REEMPLAZAR).bind(...fila(clave, it, c, olt, tar, pue, ubic, ticket))); continue; }
-        actualizados++; stmts.push(db.prepare(SQL_ESTADO).bind(it.status || null, it.visto || null, ubic, ticket, clave)); continue;
+        actualizados++;
+        if (cambioTicket) stmts.push(db.prepare(SQL_ESTADO).bind(it.status || null, it.visto || null, ubic, ticket, clave));
+        else stmts.push(db.prepare(SQL_ESTADO_SIN_TKT).bind(it.status || null, it.visto || null, ubic, clave));
+        continue;
       }
       actualizados++; if (p.olt !== olt) { sumar(p.olt, -1); sumar(olt, 1); }
     } else { nuevos++; sumar(olt, 1); }

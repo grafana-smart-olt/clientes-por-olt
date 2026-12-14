@@ -86,7 +86,7 @@ export async function buscarClientes(db, lista, opts = {}) {
   });
   const st1 = [], tipo1 = [];
   // Las tablas de sucursal no tienen índice por serial: se leen enteras. Con json_each todos los seriales van en UNA consulta (una sola lectura de la tabla por lote)
-  for (const [t, set] of sPorTabla) for (const parte of chunks([...set], 400)) { st1.push(db.prepare(`SELECT ${COLS} FROM ${t} c WHERE c.serial_norm IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(parte))); tipo1.push(1); }
+  for (const [t, set] of sPorTabla) for (const parte of chunks([...set], 1000)) { st1.push(db.prepare(`SELECT ${COLS} FROM ${t} c WHERE c.serial_norm IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(parte))); tipo1.push(1); }
   for (const parte of chunks([...sViejos], 90)) { st1.push(db.prepare(`SELECT ${COLS} ${FROM} WHERE c.clave IN (${parte.map(() => "?").join(",")})${EXCL}`).bind(...parte)); tipo1.push(0); }
   if (st1.length) contar(await db.batch(st1)).forEach((r, j) => meter("serial_norm", tipo1[j] ? nuevas(r.results) : r.results));
 
