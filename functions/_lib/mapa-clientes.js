@@ -56,22 +56,25 @@ export async function registrarMapa(db, items) {
       if (vieja) continue;
       const mismoLugar = p.olt === olt && p.tarjeta === tar && p.puerto === pue && p.cuenta === c.cuenta;
       const faltaDatos = p.estado_geo === null && c.estado_geo;
+      const ticketNuevo = ticket || p.ticket || null;
       if (mismoLugar) {
         const cambioEstado = (it.status || null) !== (p.estado_onu || null);
-        const cambioTicket = ticket !== (p.ticket || null);
-        if (!cambioEstado && !faltaDatos && !cambioTicket) continue;
+        const cambioTicket = ticketNuevo !== (p.ticket || null);
+        const dia = (s) => Date.parse(String(s).replace(" ", "T"));
+        const nuevaFecha = it.visto && p.visto && (dia(it.visto) - dia(p.visto)) > 7 * 864e5;
+        if (!cambioEstado && !faltaDatos && !cambioTicket && !nuevaFecha) continue;
         actualizados++;
         if (faltaDatos) {
-          stmts.push(db.prepare(SQL_MOVER).bind(...filaMover(clave, it, c, olt, tar, pue, ubic, ticket)));
+          stmts.push(db.prepare(SQL_MOVER).bind(...filaMover(clave, it, c, olt, tar, pue, ubic, ticketNuevo)));
           continue;
         }
-        if (cambioTicket) stmts.push(db.prepare(SQL_ESTADO).bind(it.status || null, it.visto || null, ubic, ticket, clave));
+        if (cambioTicket) stmts.push(db.prepare(SQL_ESTADO).bind(it.status || null, it.visto || null, ubic, ticketNuevo, clave));
         else stmts.push(db.prepare(SQL_ESTADO_SIN_TKT).bind(it.status || null, it.visto || null, ubic, clave));
         continue;
       }
       actualizados++;
       if (p.olt !== olt) { sumar(p.olt, -1); sumar(olt, 1); }
-      stmts.push(db.prepare(SQL_MOVER).bind(...filaMover(clave, it, c, olt, tar, pue, ubic, ticket)));
+      stmts.push(db.prepare(SQL_MOVER).bind(...filaMover(clave, it, c, olt, tar, pue, ubic, ticketNuevo)));
     } else {
       nuevos++; sumar(olt, 1);
       stmts.push(db.prepare(SQL_INSERTAR).bind(...filaInsertar(clave, it, c, olt, tar, pue, ubic, ticket)));

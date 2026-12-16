@@ -1383,7 +1383,8 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
         showMsg(msg, `Tanda lista: ${hechas} auditorías cargadas. Quedan ${resto} archivos: revisa el consumo de D1 y pulsa «Confirmar y cargar» para seguir con la siguiente tanda de ${Math.min(TANDA_AUD, resto)}.`, true);
         return false;
       }
-      const htmlDescargas = descargarExcelsPorTicket(audIdentificadosAcum, [...ticketsEnLote]);
+      const tickets = [...new Set([...ticketsEnLote, ...audIdentificadosAcum.map((x) => x.ticket).filter(Boolean)])];
+      const htmlDescargas = descargarExcelsPorTicket(audIdentificadosAcum, tickets);
       if (htmlDescargas) el("cli_aud_resultado").innerHTML += htmlDescargas;
       audIdentificadosAcum = [];
       el("cli_aud_preview").classList.add("hidden"); el("cli_aud_archivo").value = ""; audLote = [];
