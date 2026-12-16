@@ -479,7 +479,7 @@ if (typeof document !== "undefined" && document.getElementById("cli_archivo")) {
     } catch (err) { cont.innerHTML = `<p class="msg error">${esc(err.message)}</p>`; }
   }
   window.cliCargarBases = cliCargarBases;
-
+  window.cliCargarUso = cliCargarUso;
 
 
   // Aviso de ONU repetidas entre cuentas activas (se conserva la de contrato más reciente) + descarga del detalle
@@ -1113,10 +1113,9 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
     try {
       const d = await apiGet("/clientes/auditorias");
       cont.innerHTML = d.auditorias.length
-        ? `<table class="rows-table"><thead><tr><th>Fecha de auditoría</th><th>Ticket</th><th>OLT</th><th>Tarj.</th><th>Puerto</th><th>ONUs</th><th>Cruzadas</th><th>Falla</th><th>Power fail</th><th>Caída previa</th><th>Base desact.</th><th>Subida por</th><th></th></tr></thead><tbody>${
-          d.auditorias.map((a) => `<tr><td>${fmt(a.fecha_auditoria_local)}</td><td>${a.ticket ? esc(a.ticket) : "—"}</td><td>${esc(a.olt_nombre)}</td><td>${a.tarjeta ?? "—"}</td><td>${a.puerto ?? "—"}</td><td>${a.total_onus}</td><td>${a.cruzadas}</td><td>${a.falla}</td><td>${a.powerfail}</td><td>${a.caida_previa || 0}</td><td>${a.desactualizadas ? "Sí" : "No"}</td><td>${esc(a.usuario)}</td><td><button type="button" class="btn-secondary cli-recruzar" data-id="${a.id}">Re-cruzar</button></td></tr>`).join("")}</tbody></table>`
+        ? `<table class="rows-table"><thead><tr><th>Fecha de auditoría</th><th>Ticket</th><th>OLT</th><th>Tarj.</th><th>Puerto</th><th>ONUs</th><th>Subida por</th></tr></thead><tbody>${
+          d.auditorias.map((a) => `<tr><td>${fmt(a.fecha_auditoria_local)}</td><td>${a.ticket ? esc(a.ticket) : "—"}</td><td>${esc(a.olt_nombre)}</td><td>${a.tarjeta ?? "—"}</td><td>${a.puerto ?? "—"}</td><td>${formatearMiles(a.total_onus)}</td><td>${esc(a.usuario)}</td></tr>`).join("")}</tbody></table>`
         : '<p class="hint">Todavía no hay auditorías cargadas.</p>';
-      cont.querySelectorAll(".cli-recruzar").forEach((b) => b.addEventListener("click", () => recruzar(Number(b.dataset.id), b)));
     } catch (err) { cont.innerHTML = `<p class="msg error">${esc(err.message)}</p>`; }
   }
   window.cliCargarAuditorias = () => { cargarAuditorias(); };
@@ -1288,6 +1287,19 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       ov.querySelector("#dif_no").focus();
     });
   }
+  function mezclarResumenes(dest, src) {
+    if (!src) return;
+    ["total", "cruzadas", "cruzadas_activas", "sin_cruzar", "falla", "powerfail", "online", "otro", "falla_sin_cruzar"].forEach((k) => {
+      dest[k] = (dest[k] || 0) + (src[k] || 0);
+    });
+    if (src.metodos) {
+      Object.entries(src.metodos).forEach(([k, v]) => { dest.metodos[k] = (dest.metodos[k] || 0) + v; });
+    }
+    if (Array.isArray(src.sin_cruzar_lista) && dest.sin_cruzar_lista.length < 50) {
+      const faltan = 50 - dest.sin_cruzar_lista.length;
+      dest.sin_cruzar_lista.push(...src.sin_cruzar_lista.slice(0, faltan));
+    }
+  }
 
   async function subirAuditoria(it, hora, msg, opts = {}) {
     let audId = null;
@@ -1314,15 +1326,20 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       }
       const avisos = [];
       let lecturas = 0;
+      const identificados = [];
+      const resumen = { total: 0, cruzadas: 0, cruzadas_activas: 0, sin_cruzar: 0, falla: 0, powerfail: 0, online: 0, otro: 0, falla_sin_cruzar: 0, metodos: {}, sin_cruzar_lista: [] };
+
       for (let i = 0; i < it.a.onus.length; i += LOTE_AUD) {
         const rl = await apiSend("/clientes/auditoria/lote", "POST", { auditoria_id: audId, onus: it.a.onus.slice(i, i + LOTE_AUD) });
         lecturas += Number(rl.lecturas || 0);
+        if (Array.isArray(rl.identificados)) identificados.push(...rl.identificados);
+        mezclarResumenes(resumen, rl.resumen_lote);
         showMsg(msg, `${opts.prefijo || ""}Cruzando… ${Math.min(i + LOTE_AUD, it.a.onus.length)} de ${it.a.onus.length}`, true);
       }
       const fin = await apiSend("/clientes/auditoria/finalizar", "POST", { auditoria_id: audId, esperadas: it.a.onus.length });
       audId = null;
       if (it.ticket && window.cliTicketsSesion) window.cliTicketsSesion.add(it.ticket);
-      return { fin, avisos, olt: it.olt, lecturas };
+      return { fin, resumen, identificados, avisos, olt: it.olt, lecturas };
     } catch (err) {
       if (audId) { try { await apiSend("/clientes/auditoria/abortar", "POST", { auditoria_id: audId }); } catch (e) {} }
       throw err;
@@ -1346,8 +1363,8 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
         if (!r) { detenido = `Cargas canceladas desde el archivo ${i + 1} de ${lote.length}.`; break; }
         hechas++;
         if (it.ticket) ticketsEnLote.add(String(it.ticket));
-        if (Array.isArray(r.fin.identificados)) audIdentificadosAcum.push(...r.fin.identificados);
-        filas.push(`<tr><td>${esc(it.olt)}</td><td>${it.ticket ? esc(it.ticket) : "—"}</td><td>${r.fin.resumen.total}</td><td>${r.fin.resumen.cruzadas}</td><td>${esc(fmt(r.fin.auditoria.fecha_local))}</td><td>${formatearMiles(r.lecturas)}</td></tr>`);
+        if (Array.isArray(r.identificados)) audIdentificadosAcum.push(...r.identificados);
+        filas.push(`<tr><td>${esc(it.olt)}</td><td>${it.ticket ? esc(it.ticket) : "—"}</td><td>${r.resumen.total}</td><td>${r.resumen.cruzadas}</td><td>${esc(fmt(r.fin.auditoria.fecha_local))}</td><td>${formatearMiles(r.lecturas)}</td></tr>`);
         audLote = todos.slice(i + 1);
       }
       el("cli_aud_resultado").innerHTML = filas.length ? `<h4>Auditorías cargadas en este lote (${hechas})</h4><table class="rows-table"><thead><tr><th>OLT</th><th>Ticket</th><th>ONUs</th><th>Cruzadas</th><th>Hora (Caracas)</th><th>Lecturas D1</th></tr></thead><tbody>${filas.join("")}</tbody></table>` : "";
@@ -1364,7 +1381,6 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
         const resto = todos.length - lote.length;
         el("cli_aud_lote").innerHTML = `<p class="hint">Quedan ${resto} archivo(s) para la siguiente tanda.</p>`;
         showMsg(msg, `Tanda lista: ${hechas} auditorías cargadas. Quedan ${resto} archivos: revisa el consumo de D1 y pulsa «Confirmar y cargar» para seguir con la siguiente tanda de ${Math.min(TANDA_AUD, resto)}.`, true);
-        cliCargarUso();
         return false;
       }
       const htmlDescargas = descargarExcelsPorTicket(audIdentificadosAcum, [...ticketsEnLote]);
@@ -1373,7 +1389,10 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       el("cli_aud_preview").classList.add("hidden"); el("cli_aud_archivo").value = ""; audLote = [];
       showMsg(msg, `Listo: ${hechas} auditorías cargadas y cruzadas.`, true);
       return true;
-    } finally { btn.disabled = false; }
+    } finally {
+      btn.disabled = false;
+      if (window.cliCargarUso) window.cliCargarUso();
+    }
   };
 
   const audCargar = async () => {
@@ -1388,10 +1407,10 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
     try {
       const r = await subirAuditoria({ nombre: audNombre, a, meta: audMeta, olt, ticket: audTicket }, hora, msg);
       if (!r) { showMsg(msg, "Carga cancelada: no se guardó nada.", false); return false; }
-      const { fin, avisos } = r;
-      showMsg(msg, `Auditoría cargada: ${fin.resumen.cruzadas} de ${fin.resumen.total} ONUs cruzadas.`, true);
-      pintarResumen(fin.resumen, { olt, tarjeta: audMeta.tarjetaTxt, puerto: audMeta.puertoTxt, fecha_local: fin.auditoria.fecha_local, ticket: audTicket }, avisos);
-      const htmlDescargas = descargarExcelsPorTicket(fin.identificados || [], audTicket ? [String(audTicket)] : []);
+      const { fin, resumen, identificados, avisos } = r;
+      showMsg(msg, `Auditoría cargada: ${resumen.cruzadas} de ${resumen.total} ONUs cruzadas.`, true);
+      pintarResumen(resumen, { olt, tarjeta: audMeta.tarjetaTxt, puerto: audMeta.puertoTxt, fecha_local: fin.auditoria.fecha_local, ticket: audTicket }, avisos);
+      const htmlDescargas = descargarExcelsPorTicket(identificados || [], audTicket ? [String(audTicket)] : []);
       if (htmlDescargas) el("cli_aud_resultado").innerHTML += htmlDescargas;
       el("cli_aud_preview").classList.add("hidden"); el("cli_aud_archivo").value = ""; audAnalisis = null; audTicket = null; audTicketOrigen = null;
       cargarAuditorias();
@@ -1400,7 +1419,10 @@ if (typeof document !== "undefined" && document.getElementById("cli_aud_archivo"
       return true;
     } catch (err) {
       showMsg(msg, "La carga falló y no se guardó nada: " + err.message, false);
-    } finally { btn.disabled = false; }
+    } finally {
+      btn.disabled = false;
+      if (window.cliCargarUso) window.cliCargarUso();
+    }
   };
   el("cli_aud_btn_cargar").addEventListener("click", audCargar); window.cliCargarAuditoria = audCargar;
 

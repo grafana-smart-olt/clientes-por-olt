@@ -3,7 +3,7 @@
 // Mientras una sucursal no se haya vuelto a cargar en su tabla nueva, se sigue usando la tabla vieja (clientes_base) para ella.
 import { mapaEquivalencias, canon } from "./olt.js";
 
-export const normSuc = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+export const normSuc = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 export const nombreTabla = (suc) => "cb_" + (normSuc(suc).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "x");
 export const TABLA_OK = /^cb_[a-z0-9_]{1,60}$/;
 
@@ -16,15 +16,18 @@ const SQL_CREAR = (t) => `CREATE TABLE IF NOT EXISTS ${t} (
   nombre TEXT, nombre_norm TEXT, genero TEXT, telefono_casa TEXT, telefono_oficina TEXT, correo TEXT, correo_iptv TEXT, serial_onu TEXT, serial_norm TEXT,
   estado_geo TEXT, direccion TEXT, municipio TEXT, parroquia TEXT, sector TEXT, sector_norm TEXT, plan TEXT) WITHOUT ROWID`;
 
-// Devuelve el nombre de la tabla de la sucursal (la crea si no existe)
+// Devuelve el nombre de la tabla de la sucursal (la crea si no existe, ya con su índice en serial_norm)
 export async function asegurarTabla(db, sucursal) {
   const ya = await db.prepare("SELECT tabla FROM sucursal_tablas WHERE sucursal = ?").bind(sucursal).first();
   if (ya) return ya.tabla;
   let t = nombreTabla(sucursal);
   const choque = await db.prepare("SELECT sucursal FROM sucursal_tablas WHERE tabla = ?").bind(t).first();
   if (choque) t = t + "_" + ((await db.prepare("SELECT COUNT(*) AS n FROM sucursal_tablas").first()).n + 1);
-  await db.prepare(SQL_CREAR(t)).run();
-  await db.prepare("INSERT OR IGNORE INTO sucursal_tablas (sucursal, tabla, listo, creado) VALUES (?, ?, 0, datetime('now', '-4 hours'))").bind(sucursal, t).run();
+  await db.batch([
+    db.prepare(SQL_CREAR(t)),
+    db.prepare(`CREATE INDEX IF NOT EXISTS ix_${t}_serial ON ${t} (serial_norm)`),
+    db.prepare("INSERT OR IGNORE INTO sucursal_tablas (sucursal, tabla, listo, creado) VALUES (?, ?, 0, datetime('now', '-4 hours'))").bind(sucursal, t),
+  ]);
   return t;
 }
 export async function tablaDe(db, sucursal) {

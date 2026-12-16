@@ -24,11 +24,8 @@ export async function onRequestPost({ request, env }) {
   ticket = ticket || null;
   const entero = (v) => (v === null || v === undefined || v === "" ? null : Number.isInteger(Number(v)) ? Number(v) : null);
 
-  // Auditorías que quedaron a medias hace más de un día (se cerró el navegador): se limpian.
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM auditoria_onus WHERE auditoria_id IN (SELECT id FROM auditorias WHERE total_onus = 0 AND fecha_subida < datetime('now','-1 day'))"),
-    env.DB.prepare("DELETE FROM auditorias WHERE total_onus = 0 AND fecha_subida < datetime('now','-1 day')"),
-  ]);
+  // Auditorías que quedaron a medias hace más de un día: se limpian.
+  await env.DB.prepare("DELETE FROM auditorias WHERE total_onus = 0 AND fecha_subida < datetime('now','-1 day')").run();
   const bases = (await env.DB.prepare("SELECT sucursal, fecha_base FROM cargas_base WHERE estado = 'vigente' ORDER BY sucursal").all()).results;
   if (!bases.length) return badRequest("Todavía no hay ninguna base de clientes cargada (Paso 2). Sube primero la base de Grafana.");
   const ctxSuc = await contextoSucursales(env.DB);

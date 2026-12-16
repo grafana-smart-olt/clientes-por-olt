@@ -9,9 +9,6 @@ export async function onRequestPost({ request, env }) {
   const aud = await env.DB.prepare("SELECT id, total_onus FROM auditorias WHERE id = ?").bind(Number(auditoria_id)).first();
   if (!aud) return badRequest("La auditoría no existe.");
   if (aud.total_onus > 0) return badRequest("Esa auditoría ya fue completada.");
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM auditoria_onus WHERE auditoria_id = ?").bind(aud.id),
-    env.DB.prepare("DELETE FROM auditorias WHERE id = ?").bind(aud.id),
-  ]);
+  await env.DB.prepare("DELETE FROM auditorias WHERE id = ?").bind(aud.id).run();
   return json({ ok: true });
 }

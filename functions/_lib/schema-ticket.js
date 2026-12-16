@@ -2,7 +2,7 @@ let verificado = false;
 
 export async function asegurarColumnaTicket(db) {
   if (verificado) return;
-  for (const tabla of ["auditorias", "auditoria_onus", "clientes_olt"]) {
+  for (const tabla of ["auditorias", "clientes_olt"]) {
     try {
       const cols = (await db.prepare(`PRAGMA table_info(${tabla})`).all()).results;
       if (!cols.some((c) => c.name === "ticket")) {
@@ -10,7 +10,6 @@ export async function asegurarColumnaTicket(db) {
       }
     } catch (e) { /* tabla aún no existe */ }
   }
-  try { await db.prepare("CREATE INDEX IF NOT EXISTS idx_colt_ticket ON clientes_olt (ticket)").run(); } catch (e) {}
   try { await db.prepare("CREATE INDEX IF NOT EXISTS idx_aud_ticket ON auditorias (ticket)").run(); } catch (e) {}
   verificado = true;
 }
